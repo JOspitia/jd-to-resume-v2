@@ -4,6 +4,40 @@ Registro cronológico de cambios por sesión. Cada sesión documenta su
 alcance (qué problemas atacó, qué archivos tocó, qué decisiones se
 tomaron) y un trail de commits para auditoría.
 
+## 2026-11-28 — Sesión "Documentar el arranque con puertos alternativos"
+
+**Tipo:** docs.
+
+**Contexto.** Al arrancar el proyecto en otra máquina, el **8000** y el
+**5173** ya estaban ocupados por el proyecto *risk-app* (contenedores Docker
+`risk-app-api` → 8000 y `risk-app-frontend-prod` → 5173). El proyecto se
+levantó en el **8001** (backend) y el **5174** (frontend).
+
+**El ajuste que hace falta.** El frontend resuelve la URL de la API en un
+solo lugar (`frontend/src/lib/api.ts`): si no se define
+`VITE_API_BASE_URL`, en desarrollo cae al `http://localhost:8000` de
+siempre. Con `frontend/.env.local` (cubierto por el `.gitignore` del
+frontend con `*.local`) se le dice dónde está el backend sin tocar código.
+El backend ya traía el `5174` en su lista de orígenes CORS, así que no hizo
+falta tocar `CORS_ALLOWED_ORIGINS`.
+
+**Lo que se documentó** (sección "Cambiar los puertos" del README):
+
+1. El backend con `--port 8001`.
+2. El frontend con `frontend/.env.local` → `VITE_API_BASE_URL=http://localhost:8001`.
+3. El CORS: los orígenes por defecto (`5173`, `5174`, `4173`) y cómo
+   agregar uno propio con `CORS_ALLOWED_ORIGINS`.
+4. El frontend con `npm run dev -- --port 5174 --strictPort` — y por qué
+   importa `--strictPort`: sin él Vite salta al siguiente puerto libre en
+   silencio y el frontend apuntaría a un origen que el backend no tiene en
+   su lista de CORS.
+
+**Verificación:** `GET http://localhost:8001/api/design-options` → 200 desde
+el navegador abierto en `http://localhost:5174`, con la cabecera
+`access-control-allow-origin: http://localhost:5174`.
+
+---
+
 ## 2026-11-24 — Sesión "Preview y descarga sin salir de la app"
 
 **Tipo:** fix.
