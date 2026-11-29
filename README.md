@@ -733,6 +733,40 @@ LINKEDIN_PASSWORD=tu_password
 
 > ⚠️ Scraping autenticado de LinkedIn viola sus TOS. Úsalo bajo tu responsabilidad; la API externa (ProxyCurl / similar) es la ruta recomendada para producción.
 
+### Cambiar los puertos (cuando el 8000 o el 5173 están ocupados)
+
+El backend usa el **8000** y el frontend el **5173** por defecto. Si esos puertos ya los tiene otro proyecto (por ejemplo unos contenedores Docker), se cambian sin tocar el código:
+
+**1. El backend**, con el flag `--port` de uvicorn:
+
+```bash
+uvicorn main:app --reload --host 0.0.0.0 --port 8001 \
+  --reload-exclude output --reload-exclude rendercv_output \
+  --reload-exclude venv --reload-exclude __pycache__
+```
+
+**2. El frontend**, diciéndole dónde está el backend. La URL de la API se centraliza en `frontend/src/lib/api.ts`: si no se define `VITE_API_BASE_URL`, en desarrollo cae al `http://localhost:8000` de siempre.
+
+Crea `frontend/.env.local` (lo cubre el `.gitignore` del frontend con `*.local`, así que **no se sube al repo**):
+
+```env
+VITE_API_BASE_URL=http://localhost:8001
+```
+
+**3. El CORS.** El backend acepta por defecto `localhost:5173`, `localhost:5174`, `127.0.0.1:5173`, `localhost:4173` y `127.0.0.1:4173`. Si usás otro puerto de frontend, agregalo a `CORS_ALLOWED_ORIGINS` en `backend/.env`:
+
+```env
+CORS_ALLOWED_ORIGINS=http://localhost:5173,http://localhost:5174,http://localhost:5180
+```
+
+**4. El frontend**, en el puerto que elijas:
+
+```bash
+npm run dev -- --port 5174 --strictPort
+```
+
+> `--strictPort` es importante: sin él, Vite salta al siguiente puerto libre en silencio y el frontend apuntaría a un origen que el backend no tiene en su lista de CORS.
+
 ---
 
 ## Cómo funciona (en una mirada)
