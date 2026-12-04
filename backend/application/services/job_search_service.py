@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable, Sequence
 
+from domain.job_freshness import resolve_freshness_bucket
 from domain.job_language import detect_posting_language
 from domain.job_modality import detect_modality
 from domain.job_posting import JobPosting, JobQuery, JobSearchError, JobSearchThrottled
@@ -105,6 +106,10 @@ class JobSearchService:
         there is no pre-score and the list stays ordered by date.
         ``sort='match'`` orders by pre-score (highest first, ties broken
         by recency) and therefore requires a CV text.
+
+        The freshness window is rounded up to the bucket the boards
+        expose (see :mod:`domain.job_freshness`), so "the last hour"
+        means "today" and not "the last sixty minutes".
         """
         if sort not in _SORTS:
             raise ValueError(f"sort must be one of {list(_SORTS)}, got {sort!r}.")
@@ -112,6 +117,8 @@ class JobSearchService:
             raise ValueError(
                 "sort='match' requires cv_text: there is no CV to score the postings against."
             )
+
+        freshness_seconds = resolve_freshness_bucket(freshness_seconds)
 
         query = JobQuery(
             keywords=keywords,
@@ -231,8 +238,12 @@ class JobSearchService:
             )
 
         # The pre-score is computed here, after the cache lookup, so a
-        # ranked list costs no extra provider request.
-        prescores = tuple(prescore_title(posting.title, cv_text) for posting in kept)
+        # ranked list costs no extra provider request. The criteria the
+        # board published feed the criteria component of the composite.
+        prescores = tuple(
+            prescore_title(posting.title, cv_text, criteria=posting.criteria)
+            for posting in kept
+        )
         if sort == SORT_MATCH:
             order = sorted(
                 range(len(kept)),
@@ -257,6 +268,10 @@ class JobSearchService:
         modality: str,
         freshness_seconds: int | None,
     ) -> list[JobPosting]:
+        # The window is already a board bucket (see ``search``), so the
+        # cutoff is the granularity the board itself publishes: a
+        # posting of today survives the "last week" filter, and a
+        # posting of last month does not.
         cutoff = (
             self._now() - timedelta(seconds=freshness_seconds)
             if freshness_seconds is not None

@@ -23,9 +23,11 @@ def test_default_configuration_uses_the_linkedin_guest_provider(monkeypatch) -> 
 
     providers = build_job_search_providers()
 
-    assert len(providers) == 1
+    # The default chain is LinkedIn first, with the Colombian board as the
+    # automatic fallback: LinkedIn is the source the user asked for, and
+    # the fallback is what keeps a search alive when it throttles.
+    assert [p.provider_name for p in providers] == ["linkedin_guest", "computrabajo"]
     assert isinstance(providers[0], LinkedInGuestJobProvider)
-    assert providers[0].provider_name == "linkedin_guest"
 
 
 def test_feature_can_be_turned_off(monkeypatch) -> None:

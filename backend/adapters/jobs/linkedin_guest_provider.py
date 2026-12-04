@@ -16,18 +16,49 @@ LinkedIn throttles these endpoints aggressively (HTTP 429 after a handful
 of requests from one IP), so callers must cache results and space out
 requests; this adapter maps the throttling status codes to
 :class:`~domain.job_posting.JobSearchThrottled` instead of pretending the
-search returned nothing.
+search returned nothing. Three habits keep the throttling at bay:
+
+* **Retry with backoff.** A throttled request is retried **once**, with a
+  short delay, before the error travels: a burst can trip the limit
+  momentarily. A 429 means "slow down", and the recovery (the next
+  provider of the chain, the cached entry, the 503 with the real
+  cause) lives one layer up: blocking here would keep that recovery
+  from ever running.
+* **One session.** Every request goes through the same opener and the
+  same cookie jar, so the requests look like one browser, not like a
+  brand new client on every call.
+* **Clean pagination.** Results are deduplicated by job id, a short or
+  empty page ends the walk, and the total is capped.
+
+The time budget
+---------------
+The front gives up on a search after 60 s, and the chain of providers
+may hold more than one of them. A provider therefore works with an
+explicit budget instead of an open-ended backoff:
+
+    timeout      15 s   the longest a single request may take
+    retry delay   2 s   one short retry, for a burst that tripped the
+                         limit momentarily
+    budget       20 s   the whole search of one provider
+
+A request is only started when the remaining budget can still cover its
+timeout, and a retry is only taken when it can cover the delay and one
+more request. The worst case of one provider is therefore its budget
+(20 s), and the worst case of a chain of two providers is 40 s — under
+the 60 s the front waits.
 """
 
 from __future__ import annotations
 
 import html as html_module
+import http.cookiejar
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime
-from typing import Callable
+from typing import Callable, Sequence
 
 from domain.job_posting import JobPosting, JobQuery, JobSearchError, JobSearchThrottled
 from domain.relative_age import parse_relative_age
@@ -46,6 +77,32 @@ _ACCEPT_LANGUAGE = "es-ES,es;q=0.9,en;q=0.8"
 
 _THROTTLED_STATUS_CODES = frozenset({429, 999})
 
+#: Delays between the retries of a throttled request, in seconds.
+#:
+#: One short retry and no more: a longer backoff would hold the
+#: request longer than the front is willing to wait, and the recovery
+#: of a throttled board lives in the service, not in the adapter.
+DEFAULT_RETRY_DELAYS: tuple[float, ...] = (2.0,)
+
+#: The longest a single request may take, in seconds.
+DEFAULT_TIMEOUT_SECONDS = 15.0
+
+#: The total time one provider may spend on one search, in seconds.
+#:
+#: It is the cap, not a target: a request is only started when the
+#: remaining budget can still cover its timeout. Two providers of a
+#: chain answer in 40 s at worst, under the 60 s the front waits.
+DEFAULT_BUDGET_SECONDS = 20.0
+
+#: Cards the guest search endpoint returns per page.
+DEFAULT_PAGE_SIZE = 10
+
+#: How many pages a single search walks through.
+DEFAULT_MAX_PAGES = 3
+
+#: Hard cap on the postings one search returns.
+DEFAULT_MAX_RESULTS = 30
+
 _CARD_RE = re.compile(r"<li\b.*?</li>", re.DOTALL)
 _JOB_ID_RE = re.compile(r'data-entity-urn="urn:li:jobPosting:(\d+)"')
 _TITLE_RE = re.compile(r'class="base-search-card__title"[^>]*>(.*?)</h3>', re.DOTALL)
@@ -63,6 +120,7 @@ _DETAIL_LOCATION_RE = re.compile(
     r'class="topcard__flavor topcard__flavor--bullet"[^>]*>(.*?)</span>', re.DOTALL
 )
 _DETAIL_AGE_RE = re.compile(r'class="posted-time-ago__text[^"]*"[^>]*>(.*?)</span>', re.DOTALL)
+_DETAIL_AGE_TAG_RE = re.compile(r"<[^>]*posted-time-ago__text[^>]*>", re.DOTALL)
 _DETAIL_APPLICANTS_RE = re.compile(
     r'class="num-applicants__caption"[^>]*>(.*?)</figcaption>', re.DOTALL
 )
@@ -129,20 +187,78 @@ def _element_inner(body: str, open_tag: re.Pattern[str]) -> str | None:
 
 
 def _naive(value: datetime) -> datetime:
-    """Drop the timezone so every provider's dates stay comparable."""
-    return value.replace(tzinfo=None)
+    """Drop the timezone so every provider's dates stay comparable.
+
+    An aware datetime is first moved to the local timezone: the rest of
+    the application works with naive local times.
+    """
+    if value.tzinfo is not None:
+        value = value.astimezone().replace(tzinfo=None)
+    return value
+
+
+def _parse_datetime(value: str | None) -> datetime | None:
+    """Parse the ``datetime`` attribute of a ``<time>`` element.
+
+    ``None`` means the attribute is missing or unreadable: the caller
+    then falls back to the relative age text.
+    """
+    if not value:
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        return _naive(datetime.fromisoformat(text))
+    except ValueError:
+        pass
+    for fmt in ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    return None
 
 
 def _resolve_posted_at(age_text: str | None, date_attr: str | None, now: datetime) -> datetime | None:
+    """Return when a posting was published.
+
+    The exact date wins over the relative text: the board writes
+    "Hace 2 días" for a posting of two days ago *and* for one of three
+    days ago, while the ``datetime`` attribute carries the real day. The
+    relative text is only the fallback, for when the board publishes no
+    date at all.
+    """
+    exact = _parse_datetime(date_attr)
+    if exact is not None:
+        return exact
     delta = parse_relative_age(age_text)
     if delta is not None:
         return now - delta
-    if date_attr:
-        try:
-            parsed = datetime.fromisoformat(date_attr.replace("Z", "+00:00"))
-        except ValueError:
-            return None
-        return _naive(parsed)
+    return None
+
+
+def _detail_date_attr(body: str) -> str | None:
+    """Return the exact date of a detail page, when the markup carries one.
+
+    The top card of the detail page renders the age in a
+    ``posted-time-ago__text`` element; some layouts put the exact date in
+    a ``datetime`` attribute of that element, others in a ``<time>``
+    element next to it.
+    """
+    tag = _DETAIL_AGE_TAG_RE.search(body)
+    if tag is not None:
+        match = _DATETIME_ATTR_RE.search(tag.group(0))
+        if match is not None:
+            return match.group(1)
+
+    time_match = _TIME_RE.search(body)
+    if time_match is not None:
+        match = _DATETIME_ATTR_RE.search(time_match.group(1))
+        if match is not None:
+            return match.group(1)
     return None
 
 
@@ -154,12 +270,28 @@ def _encode_params(params: list[tuple[str, str]]) -> str:
     )
 
 
-def _default_fetch(url: str, timeout: float) -> str:
-    request = urllib.request.Request(
-        url, headers={"User-Agent": _USER_AGENT, "Accept-Language": _ACCEPT_LANGUAGE}
-    )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read().decode("utf-8", errors="replace")
+class LinkedInSession:
+    """One opener with one cookie jar, reused by every request.
+
+    A fresh ``Request`` per call makes every request look like a brand
+    new client, which the board answers with a 429 sooner or later.
+    Keeping the cookie jar alive lets the guest session cookie travel
+    with the requests, so the session looks like one browser.
+    """
+
+    def __init__(self, timeout: float) -> None:
+        self.timeout = timeout
+        self.cookie_jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(self.cookie_jar)
+        )
+
+    def fetch(self, url: str) -> str:
+        request = urllib.request.Request(
+            url, headers={"User-Agent": _USER_AGENT, "Accept-Language": _ACCEPT_LANGUAGE}
+        )
+        with self.opener.open(request, timeout=self.timeout) as response:
+            return response.read().decode("utf-8", errors="replace")
 
 
 class LinkedInGuestJobProvider:
@@ -171,33 +303,94 @@ class LinkedInGuestJobProvider:
         self,
         fetch: Callable[[str], str] | None = None,
         now: Callable[[], datetime] | None = None,
-        timeout: float = 20.0,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+        retry_delays: Sequence[float] = DEFAULT_RETRY_DELAYS,
+        budget_seconds: float = DEFAULT_BUDGET_SECONDS,
+        page_size: int = DEFAULT_PAGE_SIZE,
+        max_pages: int = DEFAULT_MAX_PAGES,
+        max_results: int = DEFAULT_MAX_RESULTS,
     ) -> None:
-        self._fetch_impl = fetch if fetch is not None else (lambda url: _default_fetch(url, timeout))
+        #: The session used by the default transport; ``None`` when the
+        #: caller injected its own ``fetch``.
+        self.session: LinkedInSession | None = None
+        if fetch is not None:
+            self._fetch_impl = fetch
+        else:
+            self.session = LinkedInSession(timeout)
+            self._fetch_impl = self.session.fetch
         self._now = now if now is not None else datetime.now
+        self._sleep = sleep
+        self._clock = clock
+        self._retry_delays = tuple(retry_delays)
+        self._budget_seconds = budget_seconds
+        self._timeout = timeout
+        self._page_size = page_size
+        self._max_pages = max_pages
+        self._max_results = max_results
 
     # -- public API ---------------------------------------------------------
 
     def search(self, query: JobQuery) -> list[JobPosting]:
-        params: list[tuple[str, str]] = [("keywords", query.keywords)]
-        if query.location:
-            params.append(("location", query.location))
-        params.append(("start", str(query.start)))
-        if query.freshness_seconds:
-            params.append(("f_TPR", f"r{query.freshness_seconds}"))
+        """Return the postings of a search, walking the pages in order.
 
-        body = self._request(f"{_SEARCH_URL}?{_encode_params(params)}")
-        now = self._now()
-
+        The walk stops when a page is short, when a page repeats what the
+        previous one already had, or when the cap is reached. A failure
+        in a *later* page does not lose the search: what was collected is
+        returned. Only a failure in the first page is an error.
+        """
         postings: list[JobPosting] = []
-        for card in _CARD_RE.findall(body):
-            posting = self._parse_card(card, now)
-            if posting is not None:
+        seen: set[str] = set()
+        now = self._now()
+        offset = query.start
+        deadline = self._deadline()
+
+        for page in range(self._max_pages):
+            if self._remaining(deadline) < self._timeout:
+                # The budget is spent: what was collected is the answer.
+                # A request that could take the whole timeout would blow
+                # the budget, and the front would give up first.
+                break
+            try:
+                body = self._request(self._search_url(query, offset), deadline=deadline)
+            except (JobSearchThrottled, JobSearchError):
+                if page == 0:
+                    raise
+                break
+
+            cards = _CARD_RE.findall(body)
+            if not cards:
+                break
+
+            added = 0
+            for card in cards:
+                posting = self._parse_card(card, now)
+                if posting is None or posting.id in seen:
+                    continue
+                seen.add(posting.id)
                 postings.append(posting)
+                added += 1
+                if len(postings) >= self._max_results:
+                    return postings
+
+            if added == 0:
+                # The page repeated the previous one: there is nothing left.
+                break
+            if len(cards) < self._page_size:
+                # A short page is the last page.
+                break
+            offset += len(cards)
+
         return postings
 
     def get_detail(self, job_id: str) -> JobPosting | None:
-        body = self._request(f"{_DETAIL_URL}/{urllib.parse.quote(job_id, safe='')}", allow_404=True)
+        body = self._request(
+            f"{_DETAIL_URL}/{urllib.parse.quote(job_id, safe='')}",
+            deadline=self._deadline(),
+            allow_404=True,
+        )
         if body is None:
             return None
 
@@ -216,7 +409,7 @@ class LinkedInGuestJobProvider:
             url=html_module.unescape(link) if link else _PUBLIC_JOB_URL.format(job_id=job_id),
             source=self.provider_name,
             age_text=age_text,
-            posted_at=_resolve_posted_at(age_text, None, self._now()),
+            posted_at=_resolve_posted_at(age_text, _detail_date_attr(body), self._now()),
             description=_block_text(_element_inner(body, _DESCRIPTION_OPEN_RE)),
             criteria=self._parse_criteria(body),
             applicants_text=_one_line(_first(_DETAIL_APPLICANTS_RE, body)),
@@ -224,20 +417,70 @@ class LinkedInGuestJobProvider:
 
     # -- internals ----------------------------------------------------------
 
-    def _request(self, url: str, *, allow_404: bool = False) -> str | None:
-        try:
-            return self._fetch_impl(url)
-        except urllib.error.HTTPError as exc:
-            if allow_404 and exc.code == 404:
-                return None
-            if exc.code in _THROTTLED_STATUS_CODES:
+    def _search_url(self, query: JobQuery, offset: int) -> str:
+        params: list[tuple[str, str]] = [("keywords", query.keywords)]
+        if query.location:
+            params.append(("location", query.location))
+        params.append(("start", str(offset)))
+        if query.freshness_seconds:
+            params.append(("f_TPR", f"r{query.freshness_seconds}"))
+        return f"{_SEARCH_URL}?{_encode_params(params)}"
+
+    def _deadline(self) -> float:
+        """The instant the current call has to be finished by."""
+        return self._clock() + self._budget_seconds
+
+    def _remaining(self, deadline: float) -> float:
+        """The seconds the current call may still spend."""
+        return deadline - self._clock()
+
+    def _request(
+        self,
+        url: str,
+        *,
+        deadline: float,
+        allow_404: bool = False,
+    ) -> str | None:
+        """Fetch a page, retrying once while the board throttles us.
+
+        The board answers 429 to a burst of requests. The request is
+        retried once, with a short delay, and only when the remaining
+        budget can still cover the delay and one more request: the front
+        gives up after 60 s, and a throttled board must be handed over
+        to the next provider of the chain at once.
+        """
+        delays = self._retry_delays
+        for attempt in range(len(delays) + 1):
+            if self._remaining(deadline) < self._timeout:
                 raise JobSearchThrottled(
-                    f"LinkedIn throttled the request (HTTP {exc.code}). "
-                    "Serve a cached result or back off before retrying."
-                ) from exc
-            raise JobSearchError(f"LinkedIn request failed with HTTP {exc.code}.") from exc
-        except urllib.error.URLError as exc:
-            raise JobSearchError(f"LinkedIn request failed: {exc.reason}") from exc
+                    f"LinkedIn ran out of its time budget "
+                    f"({self._budget_seconds:.0f} s) before the request could "
+                    "start. Try another provider or back off."
+                )
+            try:
+                return self._fetch_impl(url)
+            except urllib.error.HTTPError as exc:
+                if allow_404 and exc.code == 404:
+                    return None
+                if exc.code in _THROTTLED_STATUS_CODES:
+                    if attempt < len(delays):
+                        delay = delays[attempt]
+                        if self._remaining(deadline) < delay + self._timeout:
+                            raise JobSearchThrottled(
+                                f"LinkedIn throttled the request (HTTP {exc.code}) and the "
+                                f"time budget ({self._budget_seconds:.0f} s) does not allow "
+                                "another attempt. Try another provider or back off."
+                            ) from exc
+                        self._sleep(delay)
+                        continue
+                    raise JobSearchThrottled(
+                        f"LinkedIn throttled the request (HTTP {exc.code}). Try "
+                        "another provider or back off before retrying."
+                    ) from exc
+                raise JobSearchError(f"LinkedIn request failed with HTTP {exc.code}.") from exc
+            except urllib.error.URLError as exc:
+                raise JobSearchError(f"LinkedIn request failed: {exc.reason}") from exc
+        raise JobSearchError("LinkedIn request failed: no attempt was made.")
 
     def _parse_card(self, card: str, now: datetime) -> JobPosting | None:
         id_match = _JOB_ID_RE.search(card)
@@ -277,4 +520,4 @@ class LinkedInGuestJobProvider:
         return criteria
 
 
-__all__ = ["LinkedInGuestJobProvider"]
+__all__ = ["LinkedInGuestJobProvider", "LinkedInSession"]

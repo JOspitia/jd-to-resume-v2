@@ -61,6 +61,20 @@ _COUNT_AND_UNIT = re.compile(r"^(?P<count>\d+|[a-záéíóúñ]+)\s+(?P<unit>[a-
 _LEADING_HACE = re.compile(r"^hace\s+")
 _TRAILING_AGO = re.compile(r"\s+ago$")
 
+#: Ages a board writes as a single word, with no count in front.
+#:
+#: Colombian boards say "Ayer" where LinkedIn says "Hace 1 día". Without
+#: this, that posting would have an unknown date: it would survive the
+#: freshness filter (an unknown date is not an old date) but it could
+#: never be placed in the recency order.
+_WORD_AGES: dict[str, timedelta] = {
+    "hoy": timedelta(0),
+    "ayer": timedelta(days=1),
+    "anteayer": timedelta(days=2),
+    "today": timedelta(0),
+    "yesterday": timedelta(days=1),
+}
+
 
 def parse_relative_age(text: str | None) -> timedelta | None:
     """Return how long ago a posting was published, or ``None``.
@@ -75,6 +89,10 @@ def parse_relative_age(text: str | None) -> timedelta | None:
     normalized = " ".join(text.lower().split())
     normalized = _LEADING_HACE.sub("", normalized)
     normalized = _TRAILING_AGO.sub("", normalized)
+
+    word_age = _WORD_AGES.get(normalized)
+    if word_age is not None:
+        return word_age
 
     match = _COUNT_AND_UNIT.match(normalized)
     if match is None:

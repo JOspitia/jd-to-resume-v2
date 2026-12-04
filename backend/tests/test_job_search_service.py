@@ -27,6 +27,7 @@ def _posting(
     location: str = "Cali, Valle del Cauca",
     minutes_ago: int | None = 60,
     description: str | None = None,
+    criteria: dict[str, str] | None = None,
 ) -> JobPosting:
     return JobPosting(
         id=job_id,
@@ -38,6 +39,7 @@ def _posting(
         age_text=None if minutes_ago is None else f"Hace {minutes_ago} minutos",
         posted_at=None if minutes_ago is None else NOW - timedelta(minutes=minutes_ago),
         description=description,
+        criteria=criteria or {},
     )
 
 
@@ -117,9 +119,27 @@ def test_result_reports_source_and_flags() -> None:
 
 def test_query_is_forwarded_to_the_provider() -> None:
     provider = FakeProvider([])
-    _service([provider]).search("dev", location="Cali", freshness_seconds=3600, start=20)
+    _service([provider]).search("dev", location="Cali", freshness_seconds=604800, start=20)
 
-    assert provider.queries == [JobQuery(keywords="dev", location="Cali", freshness_seconds=3600, start=20)]
+    assert provider.queries == [
+        JobQuery(keywords="dev", location="Cali", freshness_seconds=604800, start=20)
+    ]
+
+
+def test_the_freshness_window_is_rounded_up_to_the_board_bucket() -> None:
+    """The board publishes 24 h, 3 d, 7 d and 30 d: a shorter window is
+    served by the smallest bucket that covers it."""
+    provider = FakeProvider([])
+    _service([provider]).search("dev", freshness_seconds=3600)
+
+    assert provider.queries[0].freshness_seconds == 86400
+
+
+def test_a_window_longer_than_a_month_has_no_cutoff() -> None:
+    provider = FakeProvider([])
+    _service([provider]).search("dev", freshness_seconds=2592000 + 1)
+
+    assert provider.queries[0].freshness_seconds is None
 
 
 def test_empty_keywords_are_rejected() -> None:
@@ -229,10 +249,33 @@ def test_modality_filter_drops_postings_with_unknown_modality() -> None:
 
 
 def test_freshness_filter_drops_older_postings() -> None:
-    provider = FakeProvider([_posting("recent", minutes_ago=10), _posting("old", minutes_ago=600)])
+    provider = FakeProvider([_posting("recent", minutes_ago=10), _posting("old", minutes_ago=60 * 48)])
     result = _service([provider]).search("dev", freshness_seconds=3600)
 
     assert [p.id for p in result.postings] == ["recent"]
+
+
+def test_freshness_filter_keeps_a_posting_of_today() -> None:
+    """The window is rounded up to the 24 h bucket, so a posting of a few
+    hours ago is not discarded by a "last hour" filter."""
+    provider = FakeProvider([_posting("today", minutes_ago=60 * 4)])
+    result = _service([provider]).search("dev", freshness_seconds=3600)
+
+    assert [p.id for p in result.postings] == ["today"]
+
+
+def test_freshness_filter_keeps_postings_within_the_chosen_bucket() -> None:
+    provider = FakeProvider(
+        [
+            _posting("hour", minutes_ago=30),
+            _posting("day", minutes_ago=60 * 20),
+            _posting("week", minutes_ago=60 * 24 * 5),
+            _posting("month", minutes_ago=60 * 24 * 20),
+        ]
+    )
+    result = _service([provider]).search("dev", freshness_seconds=604800)
+
+    assert [p.id for p in result.postings] == ["hour", "day", "week"]
 
 
 def test_freshness_filter_keeps_postings_without_a_date() -> None:
@@ -257,6 +300,20 @@ def test_throttled_provider_falls_back_to_the_next_one() -> None:
     assert result.source == "aggregator"
     assert [p.id for p in result.postings] == ["1"]
     assert failing.queries and fallback.queries
+
+
+def test_a_throttled_first_provider_hands_over_to_the_second_one() -> None:
+    """The chain must not wait for the throttled provider: the first one
+    that answers wins, and the answer is the one of the second."""
+    throttled = FakeProvider(error=JobSearchThrottled("429"), name="linkedin_guest")
+    fallback = FakeProvider([_posting("1")], name="computrabajo")
+    result = _service([throttled, fallback]).search("dev")
+
+    assert result.source == "computrabajo"
+    assert [p.id for p in result.postings] == ["1"]
+    # The throttled provider is asked once and the chain moves on.
+    assert len(throttled.queries) == 1
+    assert len(fallback.queries) == 1
 
 
 def test_failing_provider_falls_back_to_the_next_one() -> None:
@@ -354,7 +411,9 @@ def test_prescores_are_aligned_with_the_postings() -> None:
     result = _service([provider]).search("dev", cv_text=CV_TEXT)
 
     assert [p.id for p in result.postings] == ["python", "ruby"]
-    assert [prescore.score for prescore in result.prescores] == [100, 0]
+    # The scale belongs to the pre-score, not to this service: what the
+    # service guarantees is the order and the alignment.
+    assert result.prescores[0].score > result.prescores[1].score
     assert result.prescores[0].matched_keywords == ("python",)
 
 
@@ -362,6 +421,33 @@ def test_no_prescores_without_cv_text() -> None:
     result = _service([FakeProvider([_posting("1")])]).search("dev")
 
     assert result.prescores == ()
+
+
+def test_the_prescore_uses_the_criteria_of_the_posting() -> None:
+    """The criteria the board published feed the criteria component of
+    the pre-score."""
+    provider = FakeProvider(
+        [_posting("1", title="Desarrollador Backend", criteria={"Nivel de experiencia": "Senior"})]
+    )
+    result = _service([provider]).search("dev", cv_text="Desarrollador junior con Python")
+
+    prescore = result.prescores[0]
+    component = next(
+        item for item in prescore.components if item.name == "criteria_match"
+    )
+    assert component.value == 0.0
+
+
+def test_a_posting_without_criteria_has_no_criteria_component() -> None:
+    provider = FakeProvider([_posting("1", title="Desarrollador Backend")])
+    result = _service([provider]).search("dev", cv_text="Desarrollador junior con Python")
+
+    prescore = result.prescores[0]
+    component = next(
+        item for item in prescore.components if item.name == "criteria_match"
+    )
+    assert component.value is None
+    assert component.weight == 0.0
 
 
 def test_sort_by_match_orders_by_score_descending() -> None:
@@ -374,7 +460,7 @@ def test_sort_by_match_orders_by_score_descending() -> None:
     result = _service([provider]).search("dev", cv_text=CV_TEXT, sort="match")
 
     assert [p.id for p in result.postings] == ["python", "ruby"]
-    assert [prescore.score for prescore in result.prescores] == [100, 0]
+    assert result.prescores[0].score > result.prescores[1].score
 
 
 def test_sort_by_match_breaks_ties_by_recency() -> None:

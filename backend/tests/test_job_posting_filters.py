@@ -83,6 +83,65 @@ def test_hybrid_wins_over_remote_and_onsite() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Presencial y remoto",
+        "Remoto y presencial",
+        "Presencial/Remoto",
+        "Presencial, remoto",
+        "Presencial y/o remoto",
+        "Modalidad: Presencial y remoto",
+        "Híbrido",
+        "Mixto",
+    ],
+)
+def test_the_colombian_hybrid_wording_is_hybrid(label: str) -> None:
+    """The Colombian boards publish "Presencial y remoto" for a hybrid
+    scheme: the company offers both."""
+    assert detect_modality(title="Desarrollador", location="Cali", description=label) == "hybrid"
+
+
+def test_the_colombian_hybrid_wording_is_read_from_the_criteria() -> None:
+    assert (
+        detect_modality(
+            title="Desarrollador",
+            location="Cali",
+            criteria={"Modalidad": "Presencial y remoto"},
+        )
+        == "hybrid"
+    )
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "Puedes trabajar remoto o presencial.",
+        "Trabajo presencial o remoto según el día.",
+    ],
+)
+def test_an_exclusive_pair_of_modalities_is_unknown(description: str) -> None:
+    """An exclusive conjunction offers a choice: it is not a hybrid
+    scheme, and it is not a guess either."""
+    assert (
+        detect_modality(title="Desarrollador", location="Cali", description=description)
+        == "unknown"
+    )
+
+
+def test_two_modalities_in_two_sentences_are_unknown() -> None:
+    """A label that names the two modalities together is a hybrid; two
+    sentences that each name one are not."""
+    assert (
+        detect_modality(
+            title="Desarrollador",
+            location="Cali",
+            description="El trabajo es presencial. También hay posiciones remoto.",
+        )
+        == "unknown"
+    )
+
+
 def test_remote_and_onsite_without_hybrid_is_unknown() -> None:
     """Contradictory text must not be guessed: unknown keeps it out of the
     remote filter without claiming it is on-site either."""
