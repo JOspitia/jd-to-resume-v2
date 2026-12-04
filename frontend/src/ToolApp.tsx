@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, RotateCcw } from 'lucide-react';
+import { ArrowLeft, Briefcase, FileText, RotateCcw } from 'lucide-react';
 
 import { useProfile } from './hooks/useProfile';
 import { useAudit } from './hooks/useAudit';
@@ -8,10 +8,13 @@ import { useGeneration } from './hooks/useGeneration';
 import { useYamlEditor } from './hooks/useYamlEditor';
 import { useRedesign } from './hooks/useRedesign';
 import { useCoverLetter } from './hooks/useCoverLetter';
+import { useJobSearch } from './hooks/useJobSearch';
 import type { Generation } from './hooks/useGeneration';
 import type { YamlEditorOps } from './hooks/useYamlEditor';
 import { apiUrl } from './lib/api';
+import { buildGenerationJobDescription } from './lib/jobsApi';
 import { downloadPdfOrOpen } from './lib/pdf';
+import type { JobPosting } from './types/jobs';
 
 import { Section } from './components/Section';
 import { DeliverableSwitch } from './components/DeliverableSwitch';
@@ -29,8 +32,14 @@ import { AuditPanel } from './components/AuditPanel';
 import { CoverLetterPanel } from './components/CoverLetterPanel';
 import { PdfPreviewModal } from './components/PdfPreviewModal';
 import { PhotoField } from './components/PhotoField';
+import { VacantesTab } from './components/VacantesTab';
 import { Button } from './components/ui/Button';
 import { ThemeToggle } from './components/ThemeToggle';
+
+/**
+ * The two sections of the tool (spec S7: a new tab in ToolApp).
+ */
+type ToolTab = 'cv' | 'vacantes';
 
 /**
  * ToolApp — T2 of the UX refactor (specs S1-S12).
@@ -43,6 +52,7 @@ import { ThemeToggle } from './components/ThemeToggle';
  * reset) lives in the ResultsPanel where it is contextually relevant.
  *
  * Layout order:
+ *   0. TABS             — "Generar CV" (this flow) | "Vacantes" (search)
  *   1. PERFIL            — ProfileSelector
  *   2. TU CV             — CvUploader
  *   3. LA VACANTE        — JobContext
@@ -87,6 +97,37 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
   const coverLetter = useCoverLetter({ profile });
 
   const isCoverLetter = profile.deliverable === 'cover_letter';
+
+  /**
+   * The two sections of the tool (spec S7).
+   *
+   * The "Vacantes" tab is the vacancy search; it lives next to the
+   * generation flow, not inside it. The state of the search lives here
+   * (and not inside the tab component) so switching to the generation
+   * tab and coming back does not lose the uploaded CV.
+   */
+  const [tab, setTab] = useState<ToolTab>('cv');
+  const jobs = useJobSearch();
+
+  /**
+   * "Recrear CV por oferta" (spec S11).
+   *
+   * The chosen posting travels to the generation flow as the very same
+   * `jd` and `target_role` the user would have typed by hand: the
+   * `/api/generate` contract does not change at all, only what fills it.
+   */
+  const handleRecreateCv = useCallback(
+    (posting: JobPosting) => {
+      profile.setJd(buildGenerationJobDescription(posting));
+      profile.setTargetRole(posting.title);
+      // The vacancy pane has to be the visible one: the "Requerimientos"
+      // mode would hide the description we just filled.
+      profile.setStep2Mode('jd');
+      setTab('cv');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [profile],
+  );
 
   /**
    * The PDF preview modal.
@@ -147,12 +188,14 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
     yamlEditor.resetYamlEditor();
     redesign.closePanel();
     coverLetter.reset();
+    // The vacancy search is a flow of its own: it is cleared too.
+    jobs.reset();
     try {
       await fetch(apiUrl('/api/clear-cache'), { method: 'POST' });
     } catch (e) {
       console.error('No se pudo limpiar la caché del backend:', e);
     }
-  }, [profile, generation, audit, yamlEditor, redesign, coverLetter]);
+  }, [profile, generation, audit, yamlEditor, redesign, coverLetter, jobs]);
 
   return (
     <div className="min-h-screen text-foreground flex flex-col items-center pt-10 pb-44 px-4 md:px-8 selection:bg-primary selection:text-primary-foreground relative">
@@ -196,14 +239,58 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
           </span>
         </h1>
         <p className="text-sm md:text-base text-muted-foreground mt-2">
-          {isCoverLetter
-            ? 'Subí tu CV, elegí el perfil, pegá la vacante — redactamos una carta de presentación lista para copiar o para descargar en PDF.'
-            : 'Subí tu CV, elegí el perfil, pegá la vacante — generamos un PDF adaptado en minutos.'}
+          {tab === 'vacantes'
+            ? 'Buscá vacantes recientes, compáralas con tu CV y recreá tu CV para la que te interesa.'
+            : isCoverLetter
+              ? 'Subí tu CV, elegí el perfil, pegá la vacante — redactamos una carta de presentación lista para copiar o para descargar en PDF.'
+              : 'Subí tu CV, elegí el perfil, pegá la vacante — generamos un PDF adaptado en minutos.'}
         </p>
       </motion.header>
 
+      {/* Tabs — the generation flow and the vacancy search (spec S7) */}
+      <div className="w-full max-w-5xl z-10 mb-6">
+        <div
+          className="flex gap-1 bg-muted p-0.5 border-2 border-border w-full sm:w-auto"
+          role="tablist"
+          aria-label="Secciones de la herramienta"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'cv'}
+            onClick={() => setTab('cv')}
+            className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-bold transition-all ${
+              tab === 'cv'
+                ? 'bg-foreground text-background'
+                : 'text-muted-foreground hover:bg-muted'
+            }`}
+          >
+            <FileText className="w-4 h-4" aria-hidden="true" />
+            Generar CV
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'vacantes'}
+            onClick={() => setTab('vacantes')}
+            className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-bold transition-all ${
+              tab === 'vacantes'
+                ? 'bg-foreground text-background'
+                : 'text-muted-foreground hover:bg-muted'
+            }`}
+          >
+            <Briefcase className="w-4 h-4" aria-hidden="true" />
+            Vacantes
+          </button>
+        </div>
+      </div>
+
       {/* Main flow — numbered sections */}
       <div className="w-full max-w-5xl space-y-6 z-10">
+        {tab === 'vacantes' ? (
+          <VacantesTab jobs={jobs} onRecreateCv={handleRecreateCv} />
+        ) : (
+          <>
         {/* Deliverable switch — not a numbered step: it decides what the
             rest of the flow produces, so it sits above the steps. */}
         <DeliverableSwitch
@@ -423,45 +510,51 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
             />
           </>
         )}
+          </>
+        )}
       </div>
 
-      {/* Sticky bottom — only the primary CTA lives here (spec S7, S8) */}
-      <ActionBar
-        status={isCoverLetter ? coverLetter.status : generation.status}
-        elapsedSeconds={
-          isCoverLetter ? coverLetter.elapsedSeconds : generation.elapsedSeconds
-        }
-        hasFile={!!profile.file}
-        onGenerate={
-          isCoverLetter
-            ? () => coverLetter.handleGenerate()
-            : generation.handleGenerate
-        }
-        ctaLabel={
-          isCoverLetter
-            ? 'Generar carta de presentación'
-            : profile.translateOnly
-              ? 'Traducir mi CV al inglés'
-              : 'Generar CV'
-        }
-        ctaBusyLabel={
-          isCoverLetter
-            ? 'Generando la carta'
-            : profile.translateOnly
-              ? 'Traduciendo el CV'
-              : 'Generando CV'
-        }
-        ctaEmptyLabel={
-          isCoverLetter ? 'Subí un CV para empezar' : 'Subí un CV para empezar'
-        }
-        ctaAriaLabel={
-          isCoverLetter
-            ? 'Generar carta de presentación a partir del CV'
-            : profile.translateOnly
-              ? 'Traducir el CV al inglés sin adaptarlo a la vacante'
-              : 'Generar CV adaptado'
-        }
-      />
+      {/* Sticky bottom — only the primary CTA lives here (spec S7, S8).
+          It belongs to the generation flow: the "Vacantes" tab has its
+          own CTA ("Buscar trabajo") inside the form. */}
+      {tab === 'cv' && (
+        <ActionBar
+          status={isCoverLetter ? coverLetter.status : generation.status}
+          elapsedSeconds={
+            isCoverLetter ? coverLetter.elapsedSeconds : generation.elapsedSeconds
+          }
+          hasFile={!!profile.file}
+          onGenerate={
+            isCoverLetter
+              ? () => coverLetter.handleGenerate()
+              : generation.handleGenerate
+          }
+          ctaLabel={
+            isCoverLetter
+              ? 'Generar carta de presentación'
+              : profile.translateOnly
+                ? 'Traducir mi CV al inglés'
+                : 'Generar CV'
+          }
+          ctaBusyLabel={
+            isCoverLetter
+              ? 'Generando la carta'
+              : profile.translateOnly
+                ? 'Traduciendo el CV'
+                : 'Generando CV'
+          }
+          ctaEmptyLabel={
+            isCoverLetter ? 'Subí un CV para empezar' : 'Subí un CV para empezar'
+          }
+          ctaAriaLabel={
+            isCoverLetter
+              ? 'Generar carta de presentación a partir del CV'
+              : profile.translateOnly
+                ? 'Traducir el CV al inglés sin adaptarlo a la vacante'
+                : 'Generar CV adaptado'
+          }
+        />
+      )}
 
       {/* PDF preview — over the app, never replacing it. */}
       {pdfPreview && (
