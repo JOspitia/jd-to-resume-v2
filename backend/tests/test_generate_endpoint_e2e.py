@@ -427,3 +427,61 @@ class TestDisplayNameInTheSseEvent:
         assert stored.startswith("tailored_resume_")
         assert stored.endswith(".pdf")
         assert stored != "123.pdf"
+
+
+
+# ---------------------------------------------------------------------------
+# The figures rule: a number nobody stated is a lie on a CV.
+# ---------------------------------------------------------------------------
+
+
+class _RecordingLLM:
+    """Captures every prompt the pipeline sends, and answers with a valid CV."""
+
+    def __init__(self) -> None:
+        self.prompts: list[str] = []
+
+    async def complete(self, prompt: str, *, model: str | None = None) -> str:
+        self.prompts.append(prompt)
+        return json.dumps(_build_minimal_resume_json())
+
+
+class TestNoInventedFigures:
+    """The user asked for this after seeing a generated CV: a plausible
+    number that nobody stated is a lie on a CV, not a flourish."""
+
+    def _run(self, client, monkeypatch, valid_pdf, **data):
+        c, mod = client
+        recorder = _RecordingLLM()
+        monkeypatch.setattr(mod._generation_service, "_llm", recorder)
+        payload = {"jd": "Buscamos un desarrollador PHP con SQL", "theme": "classic_html"}
+        payload.update(data)
+        response = c.post(
+            "/api/generate",
+            files={"file": ("input.pdf", valid_pdf, "application/pdf")},
+            data=payload,
+        )
+        assert response.status_code == 200, response.text
+        return recorder
+
+    def test_the_tailoring_prompt_forbids_invented_figures(
+        self, client, monkeypatch, valid_pdf
+    ):
+        recorder = self._run(client, monkeypatch, valid_pdf)
+        prompt = "\n".join(recorder.prompts)
+
+        assert "NO INVENTED FIGURES" in prompt
+        # The two examples the user gave must be named, so the model has a
+        # concrete shape of what is forbidden.
+        assert "10 clínicas" in prompt
+        assert "90%" in prompt
+        assert "percentage" in prompt
+
+    def test_the_rule_is_absent_in_the_faithful_translation(
+        self, client, monkeypatch, valid_pdf
+    ):
+        """Translation tailors nothing, so the rule would be noise."""
+        recorder = self._run(client, monkeypatch, valid_pdf, translate_only="true")
+        prompt = "\n".join(recorder.prompts)
+
+        assert "NO INVENTED FIGURES" not in prompt

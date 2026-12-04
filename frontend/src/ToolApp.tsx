@@ -140,9 +140,14 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
    *     the match against the generated CV.
    */
   const handleRecreateCv = useCallback(
-    (posting: JobPosting) => {
+    (posting: JobPosting, notes: string) => {
       profile.setJd(buildGenerationJobDescription(posting));
       profile.setTargetRole(posting.title);
+      // The notes the user wrote for this vacancy travel as the extra
+      // instructions of the generator: they are facts the user provided,
+      // and the field is visible in "Opciones avanzadas" so the user can
+      // review or edit them before generating.
+      profile.setCustomPrompt(notes.trim());
       // The vacancy pane has to be the visible one: the "Requerimientos"
       // mode would hide the description we just filled.
       profile.setStep2Mode('jd');

@@ -441,6 +441,25 @@ STRICT SURGICAL EDIT RULES (ABSOLUTE HIGHEST PRIORITY — OVERRIDES ALL OTHER DE
                         f"defaults: {custom_instructions.strip()}\n"
                     )
 
+                if not strict_edits_only:
+                    # The figures rule is the one the user asked for after seeing
+                    # a generated CV: a plausible-sounding number that nobody
+                    # stated is a lie on a CV, not a flourish. It applies to
+                    # every domain and to the user's own notes too.
+                    prompt += (
+                        "13. NO INVENTED FIGURES (ABSOLUTE): every percentage, quantity, "
+                        "count, volume, duration, team size, ranking or metric in the "
+                        "output MUST appear literally in the Base Resume or in the user's "
+                        "own instructions above. Do NOT estimate, round, extrapolate or "
+                        "'complete' a figure, and do NOT derive one from a note that "
+                        "does not state it. Forbidden examples: writing 'atendí 10 "
+                        "clínicas' when neither the CV nor the user said how many; "
+                        "writing 'las pruebas QA redujeron el error un 90%' when no one "
+                        "stated that percentage. When the impact is real but "
+                        "unquantified, describe it qualitatively ('reduciendo los "
+                        "errores de validación') instead of inventing a number.\n"
+                    )
+
                 prompt += f"""
 {language_override_block}
 Target Role: {target_role if target_role else 'Not specified'}

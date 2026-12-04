@@ -1,5 +1,7 @@
 import { VacantesCard } from './VacantesCard';
 import { VacantesMessage } from './VacantesMessage';
+import { Button } from './ui/Button';
+import type { JobsError } from '../hooks/useJobSearch';
 import type { JobPosting, JobSearchMeta, NewJobPosting } from '../types/jobs';
 
 /**
@@ -28,6 +30,14 @@ export type VacantesListProps = {
   newPostings?: NewJobPosting[];
   /** Name of the saved search the new postings belong to. */
   newPostingsTitle?: string;
+  /** True while the next page is being fetched. */
+  loadingMore?: boolean;
+  /** True when the provider may still have more pages for this query. */
+  hasMore?: boolean;
+  /** Fetches the next page and appends it to the list. */
+  onLoadMore?: () => void;
+  /** Why the last "Cargar más" failed, if it did. */
+  loadMoreError?: JobsError | null;
 };
 
 export function VacantesList({
@@ -38,6 +48,10 @@ export function VacantesList({
   loading,
   newPostings = [],
   newPostingsTitle,
+  loadingMore = false,
+  hasMore = false,
+  onLoadMore,
+  loadMoreError = null,
 }: VacantesListProps) {
   const newPostingsBlock =
     newPostings.length > 0 ? (
@@ -117,6 +131,33 @@ export function VacantesList({
           />
         ))}
       </div>
+
+      {loadMoreError && (
+        <VacantesMessage
+          tone="error"
+          title="No pudimos cargar más vacantes"
+          message={loadMoreError.message}
+          actionLabel="Reintentar"
+          onAction={onLoadMore}
+        />
+      )}
+
+      {hasMore && onLoadMore && (
+        <div className="flex flex-col items-center gap-2 pt-1">
+          <Button
+            onClick={onLoadMore}
+            variant="secondary"
+            size="md"
+            disabled={loadingMore}
+            aria-label="Cargar más vacantes de esta búsqueda"
+          >
+            {loadingMore ? 'Cargando más…' : 'Cargar más'}
+          </Button>
+          <p className="text-xs text-muted-foreground italic text-center">
+            * Cada página es una consulta a la fuente: si está limitada, te avisamos.
+          </p>
+        </div>
+      )}
     </div>
   );
 }

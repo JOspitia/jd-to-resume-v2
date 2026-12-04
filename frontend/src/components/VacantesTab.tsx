@@ -32,7 +32,7 @@ import type { JobPosting } from '../types/jobs';
 export type VacantesTabProps = {
   jobs: JobSearchState;
   /** Takes the chosen posting into the generation flow. */
-  onRecreateCv: (posting: JobPosting) => void;
+  onRecreateCv: (posting: JobPosting, notes: string) => void;
   /**
    * The CV already loaded in the generator (its name).
    *
@@ -174,6 +174,10 @@ export function VacantesTab({ jobs, onRecreateCv, generatorCvName }: VacantesTab
             loading={jobs.status === 'searching'}
             newPostings={jobs.newPostings}
             newPostingsTitle={newPostingsTitle}
+            hasMore={jobs.hasMore}
+            loadingMore={jobs.loadingMore}
+            loadMoreError={jobs.loadMoreError}
+            onLoadMore={() => void jobs.handleLoadMore()}
           />
         </Section>
       )}

@@ -203,10 +203,21 @@ export function useJobSearch() {
 
   const [keywords, setKeywords] = useState('');
   const [location, setLocation] = useState('');
-  const [freshness, setFreshness] = useState<JobFreshnessId>('any');
+  /**
+   * The default window is the last week: the user asked for the most
+   * recent postings (minutes, hours, days), and "any date" let a posting
+   * from seven months ago into the list. The wider windows stay available
+   * as an explicit choice.
+   */
+  const [freshness, setFreshness] = useState<JobFreshnessId>('week');
   const [language, setLanguage] = useState<JobLanguageFilter>('any');
   const [modality, setModality] = useState<JobModalityFilter>('any');
-  const [sort, setSort] = useState<JobSortOrder>('recent');
+  /**
+   * The default order is the match, highest first: the user asked for the
+   * list ordered from 100% down. The request falls back to "recent" while
+   * there is no CV, because the backend rejects `sort=match` without one.
+   */
+  const [sort, setSort] = useState<JobSortOrder>('match');
 
   // === Results ===
 
@@ -214,6 +225,12 @@ export function useJobSearch() {
   const [error, setError] = useState<JobsError | null>(null);
   const [postings, setPostings] = useState<JobPosting[]>([]);
   const [meta, setMeta] = useState<JobSearchMeta | null>(null);
+  /** How many postings this query already asked for: the next page offset. */
+  const [nextStart, setNextStart] = useState(0);
+  /** False once a page came back empty: there is nothing more to load. */
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<JobsError | null>(null);
 
   // === Selected posting ===
 
@@ -305,11 +322,14 @@ export function useJobSearch() {
 
     setStatus('searching');
     setError(null);
+    setLoadMoreError(null);
 
     try {
       const response = await searchJobs(request);
       setPostings(response.postings);
       setMeta(response.meta);
+      setNextStart(response.postings.length);
+      setHasMore(response.postings.length > 0);
       setStatus('success');
       lastFailedAction.current = null;
     } catch (err) {
@@ -326,6 +346,72 @@ export function useJobSearch() {
       }
     }
   }, [cvId, freshness, keywords, language, location, modality, sort]);
+
+  /**
+   * "Cargar más": asks the provider for the next page of the same query
+   * and appends it to the list.
+   *
+   * Every page is a provider request, so only one may be in flight, and a
+   * page that comes back empty ends the pagination. A provider that
+   * refuses is reported as such: it must not read as "there are no more
+   * results".
+   */
+  const handleLoadMore = useCallback(async () => {
+    if (loadingMore || !hasMore) return;
+    const trimmedKeywords = keywords.trim();
+    if (!trimmedKeywords) return;
+
+    const freshnessOption = JOB_FRESHNESS_OPTIONS.find(
+      (option) => option.id === freshness,
+    );
+
+    const request: JobSearchRequest = {
+      keywords: trimmedKeywords,
+      language,
+      modality,
+      sort: cvId && sort === 'match' ? 'match' : 'recent',
+      start: nextStart,
+    };
+
+    const trimmedLocation = location.trim();
+    if (trimmedLocation) request.location = trimmedLocation;
+    if (freshnessOption?.seconds) request.freshness_seconds = freshnessOption.seconds;
+    if (cvId) request.cv_id = cvId;
+
+    setLoadingMore(true);
+    setLoadMoreError(null);
+
+    try {
+      const response = await searchJobs(request);
+      // The merged list keeps the order the server gave each page: the
+      // new page goes after the current one, and a posting already in the
+      // list is never repeated.
+      setPostings((current) => {
+        const seen = new Set(current.map((posting) => posting.id));
+        const merged = [...current];
+        for (const posting of response.postings) {
+          if (!seen.has(posting.id)) {
+            seen.add(posting.id);
+            merged.push(posting);
+          }
+        }
+        return merged;
+      });
+      setNextStart((current) => current + response.postings.length);
+      setHasMore(response.postings.length > 0);
+      if (response.postings.length > 0) {
+        setMeta((current) =>
+          current ? { ...current, count: current.count + response.postings.length } : response.meta,
+        );
+      }
+      lastFailedAction.current = null;
+    } catch (err) {
+      setLoadMoreError(describeError(err));
+      lastFailedAction.current = null;
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [cvId, freshness, hasMore, keywords, language, loadingMore, location, modality, nextStart, sort]);
 
   /** Loads the full posting of the selected card. */
   const handleSelectJob = useCallback(async (jobId: string) => {
@@ -548,14 +634,18 @@ export function useJobSearch() {
     setCvLanguage(null);
     setKeywords('');
     setLocation('');
-    setFreshness('any');
+    setFreshness('week');
     setLanguage('any');
     setModality('any');
-    setSort('recent');
+    setSort('match');
     setStatus('idle');
     setError(null);
     setPostings([]);
     setMeta(null);
+    setNextStart(0);
+    setHasMore(false);
+    setLoadingMore(false);
+    setLoadMoreError(null);
     setSelectedJobId(null);
     setDetail(null);
     setDetailStatus('idle');
@@ -619,6 +709,10 @@ export function useJobSearch() {
     postings,
     meta,
     handleSearch,
+    hasMore,
+    loadingMore,
+    loadMoreError,
+    handleLoadMore,
     // Detail
     selectedJobId,
     detail,

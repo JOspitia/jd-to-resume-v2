@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { ExternalLink, FileText, Sparkles, Users, Wand2, Building2, MapPin, Clock } from 'lucide-react';
 
 import { Button } from './ui/Button';
@@ -50,7 +51,7 @@ export type VacantesDetailProps = {
   hasCv: boolean;
   onRetry: () => void;
   onMatch: () => void;
-  onRecreate: (posting: JobPosting) => void;
+  onRecreate: (posting: JobPosting, notes: string) => void;
   /** The CV loaded in this tab (its name, for the confirmation). */
   cvName: string | null;
   /**
@@ -114,6 +115,23 @@ export function VacantesDetail({
   cvName,
   generatorCvName,
 }: VacantesDetailProps) {
+  /**
+   * Notes the user writes before regenerating the CV for this vacancy.
+   *
+   * They are facts the user provides (for example "sí conozco el sistema
+   * SIIS"), so they belong to the posting: switching to another vacancy
+   * starts empty instead of silently reusing the previous notes. The
+   * notes are keyed by posting id and read during render, so no effect is
+   * needed to reset them.
+   */
+  const postingId = posting?.id ?? fallbackPosting?.id ?? null;
+  const [notesState, setNotesState] = useState<{ id: string | null; text: string }>({
+    id: null,
+    text: '',
+  });
+  const notes = notesState.id === postingId ? notesState.text : '';
+  const setNotes = (text: string) => setNotesState({ id: postingId, text });
+
   if (status === 'loading') {
     return (
       <p className="text-sm text-muted-foreground font-mono uppercase tracking-wide">
@@ -173,7 +191,7 @@ export function VacantesDetail({
               )}
             </div>
             <Button
-              onClick={() => onRecreate(fallbackPosting)}
+              onClick={() => onRecreate(fallbackPosting, notes)}
               variant="primary"
               size="md"
               className="w-full"
@@ -348,9 +366,33 @@ export function VacantesDetail({
       </div>
 
       {/* Take the vacancy into the generation flow */}
-      <div className="border-t-2 border-border pt-4">
+      <div className="border-t-2 border-border pt-4 space-y-3">
+        <div>
+          <label
+            htmlFor="vacancy-notes"
+            className="block font-bold font-mono text-xs uppercase tracking-wide text-muted-foreground"
+          >
+            Notas para esta vacante (opcional)
+          </label>
+          <p className="text-xs text-muted-foreground mt-1 leading-snug">
+            Corregí o ampliá lo que el match no vio: lo que escribas acá entra al prompt
+            como dato tuyo. No hace falta repetir lo que ya está en tu CV.
+          </p>
+          <textarea
+            id="vacancy-notes"
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            rows={4}
+            placeholder="Ej.: sí conozco el sistema SIIS. Mi trabajo anterior fue directamente con hospitales y clínicas."
+            className="mt-2 w-full border-2 border-border bg-card p-3 text-sm leading-relaxed"
+          />
+          <p className="text-xs text-muted-foreground italic mt-1">
+            * El modelo no puede inventar cifras, porcentajes ni cantidades: solo usa
+            lo que está en tu CV o lo que escribas acá.
+          </p>
+        </div>
         <Button
-          onClick={() => onRecreate(posting)}
+          onClick={() => onRecreate(posting, notes)}
           variant="primary"
           size="md"
           className="w-full"
@@ -360,9 +402,9 @@ export function VacantesDetail({
           Recrear CV por oferta
         </Button>
         <CvHandoffNote cvName={cvName} generatorCvName={generatorCvName} />
-        <p className="text-xs text-muted-foreground italic mt-2">
-          * Lleva esta oferta al generador de CV: completa la descripción de la vacante
-          y el cargo objetivo, y te deja listo para generar.
+        <p className="text-xs text-muted-foreground italic">
+          * Lleva esta oferta al generador de CV: completa la descripción de la vacante,
+          el cargo objetivo y tus notas, y te deja listo para generar.
         </p>
       </div>
     </div>

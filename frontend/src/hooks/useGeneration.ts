@@ -302,8 +302,15 @@ export function useGeneration({ profile, audit, yamlOpsRef, matchContext }: Gene
       formData.append("jd", "");
     } else {
       formData.append("jd", jd);
-      if (customInstructionsOverride) {
-        formData.append("custom_instructions", customInstructionsOverride);
+      // The extra instructions of the user (the "Instrucciones adicionales"
+      // field of the advanced options) and an explicit override travel
+      // together: both are the user's own words and both have priority in
+      // the prompt.
+      const extraInstructions = [customInstructionsOverride, customPrompt.trim()]
+        .filter((part): part is string => Boolean(part && part.trim()))
+        .join("\n\n");
+      if (extraInstructions) {
+        formData.append("custom_instructions", extraInstructions);
       }
     }
     if (targetRole) formData.append("target_role", targetRole);
