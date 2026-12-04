@@ -1,0 +1,89 @@
+# Feature: Búsqueda y análisis de vacantes recientes
+
+> Apartado nuevo en una rama nueva para buscar vacantes recientes (LinkedIn y plataformas de
+> trabajo en LATAM), verlas ordenadas por antigüedad, ver los datos de la oferta y el match
+> contra el CV base, y dejarlas listas para el flujo de generación de CV que ya existe.
+
+Branch de trabajo: `feat/job-search` (sale de `main`).
+
+## Specs
+
+**S1** — "crear un nuevo apartado en una nueva rama para realizar el proceso de analizar vacantes en linkedin por ejemplo las más recientes". El apartado es una sección nueva del producto, en su propia rama.
+
+**S2** — Búsqueda por cargo y ubicación. Ejemplo verbatim del usuario: "busco desarrollador de software y pongo cali, valle del cuuca me muestra las vacantes más recientes ejemplo subidas haces 5 minutos hace 10 min hace 1 hora".
+
+**S3** — Cada resultado muestra su antigüedad relativa: "subidas haces 5 minutos hace 10 min hace 1 hora". El listado se ordena por las más recientes primero.
+
+**S4** — Fuentes: "la que recomiendes diría yo que linkeding mayormente plataformas para trabajos en latam". LinkedIn como fuente principal; plataformas de empleo de LATAM como fuentes complementarias.
+
+**S5** — Filtro por idioma y región: "tenigo nivel b1-b2 ingles por lo que no podría aplicar a todas las extranjearas". El usuario debe poder descartar vacantes a las que no puede aplicar por requisito de idioma.
+
+**S6** — Alcance de la primera entrega, las tres capacidades pedidas: "las 3 que me diste datos de la oferta, match etc" — (a) datos de la oferta, (b) match contra el CV, (c) búsquedas guardadas y alertas de vacantes nuevas.
+
+**S7** — Ubicación en la UI: "Pestaña nueva en ToolApp".
+
+**S8** — Flujo de entrada: "cargar mi cv luego decir buscar trabajo oalgo así y de ahí que en base al cv haga el match". El match se calcula contra el CV cargado, no contra un CV vacío.
+
+**S9** — Filtros al estilo de las plataformas de empleo: "filtrar trabajos por filtro ahi se usaría ul filtro como el de computrabajo o linkedin o de las diferentes plataformas trabajos y ubicacion presencial remoto etc". Incluye ubicación y modalidad (presencial / remoto / híbrido).
+
+**S10** — Orden del listado: "organizarlo de mayor mtach a menor".
+
+**S11** — Acción por vacante: "dar la opción de recrear cv por oferta entonces haga el proceso de recreación del cv que hace actualmente pero pase los datos de esa vacante como parametro". La generación actual recibe los datos de la vacante elegida como parámetros.
+
+## Tasks (work-unit commits)
+
+- **T0** · *Spike de factibilidad de fuentes* · specs: S2, S3, S4
+   - Probar con una query real ("desarrollador de software", "Cali, Valle del Cauca") cada fuente candidata.
+   - Confirmar: respuesta, campos disponibles, formato de fecha/antigüedad, límites de rate.
+   - Entregable: decisión de proveedor primario y de respaldo registrada en el Log.
+   - Sin cambios de código de producción.
+
+- **T1** · *Dominio + proveedores de búsqueda* · specs: S2, S3, S4
+   - Entidad `JobPosting` y puerto `JobSearchProvider` en `backend/ports/`.
+   - Proveedor principal + proveedor de respaldo, normalizador común y parser de antigüedad relativa a timestamp.
+   - Commit: `feat(jobs): add JobSearchProvider port and providers`.
+
+- **T2** · *API de búsqueda y detalle* · specs: S2, S3, S5, S9
+   - `POST /api/jobs/search` con scope propio en `rate_limit.py` y cache en memoria con TTL.
+   - `GET /api/jobs/{id}` para descripción completa.
+   - Filtros de idioma, región, ubicación y modalidad (presencial / remoto / híbrido).
+   - Commit: `feat(jobs): add job search and detail endpoints`.
+
+- **T3** · *Match de vacante contra CV base* · specs: S6, S8, S10
+   - Pre-puntaje determinista (sin LLM) para todas las vacantes, suficiente para ordenar de mayor a menor match.
+   - Match profundo con el orquestador LLM existente, a demanda sobre la vacante elegida: puntaje, brechas y sugerencia de enfoque.
+   - El match usa el CV ya cargado en la sesión.
+   - Commit: `feat(jobs): add job-to-resume match scoring`.
+
+- **T4** · *Pestaña "Vacantes" en ToolApp* · specs: S1, S3, S5, S6, S7, S8, S9, S10, S11
+   - Entrada: CV cargado + acción "Buscar trabajo".
+   - Filtros de cargo, ubicación, modalidad, frescura, idioma y región.
+   - Tarjetas con antigüedad relativa, ordenadas de mayor a menor match, y panel de detalle con los datos de la oferta.
+   - Acción "Recrear CV por oferta" que lleva los datos de la vacante al flujo de generación existente.
+   - Commit: `feat(jobs): add Vacantes tab to ToolApp`.
+
+- **T5** · *Búsquedas guardadas y alertas* · specs: S6
+   - Persistencia de búsquedas y de vacantes vistas; polling de baja frecuencia con cache.
+   - Commit: `feat(jobs): add saved searches and new-job alerts`.
+
+- **T6** · *Tests, docs y cierre* · specs: S1-S7
+   - Tests de parser de antigüedad, normalizador, contrato de proveedores y endpoints.
+   - README + CHANGELOG.
+   - Commit: `test(jobs): cover job search providers and document the feature`.
+
+## Log
+
+- **L1** (input, verbatim): "actualmente tengo este proyecto, que sería para crear cvs de forma dinamica segun la solicitud de vacante o el rq escrito en el campo texto, tambien permite editar el yaml y diversas formas de generación del documento, ahora me gustaría crear un nuevo apartado en una nueva rama para realizar el proceso de analizar vacantes en linkedin por ejemplo las más recientes, es decir busco desarrollador de software y pongo cali, valle del cuuca me muestra las vacantes más recientes ejemplo subidas haces 5 minutos hace 10 min hace 1 hora se podría hacer? tocaría crear un bot para analizar linkedin o que se podría hacer? que recomiendas iniciar una planeación antes de implementar algo"
+- **L2** (input, verbatim, respuesta a fuente): "la que recomiendes diría yo que linkeding mayormente plataformas para trabajos en latam tenigo nivel b1-b2 ingles por lo que no podría aplicar a todas las extranjearas"
+- **L3** (input, verbatim, respuesta a alcance): "las 3 que me diste datos de la oferta, match etc"
+- **L4** (input, verbatim, respuesta a ubicación UI): "Pestaña nueva en ToolApp"
+- **L5** (input, verbatim, autorización): "si autorizo continuar"
+- **L6** (decisión de arquitectura): puerto `JobSearchProvider` con proveedores intercambiables, en lugar de un bot monolítico de LinkedIn. Fuente principal = LinkedIn sin login (endpoint guest); respaldo = agregador de Google Jobs; complementarias = boards colombianos si el spike lo confirma. No se extiende `playwright_auth_adapter.py` a búsqueda: riesgo de restricción de la cuenta.
+- **L7** (decisión de diseño): la vacante elegida se lleva al flujo existente cargando `jd` y `target_role` del `POST /api/generate`, sin cambiar el contrato de generación.
+- **L8** (riesgo asumido, informado al usuario): el endpoint guest de LinkedIn está bloqueado en `robots.txt` y prohibido por el §8.2 del User Agreement; funciona técnicamente pero es zona gris legal. Mitigación: sin login, bajo volumen, cache, flag apagable, degradación al respaldo.
+- **L9** (deuda detectada, fuera de alcance de este feature): `backend/.env` contiene credenciales reales de LinkedIn en texto plano. No se tocan en esta rama.
+- **L11** (input, verbatim, cambio de requerimiento): "sería entonces cargar mi cv luego decir buscar trabajo oalgo así y de ahí que en base al cv haga el match tambien filtrar trabajos por filtro ahi se usaría ul filtro como el de computrabajo o linkedin o de las diferentes plataformas trabajos y ubicacion presencial remoto etc organizarlo de mayor mtach a menor, tambien dar la opción de recrear cv por oferta entonces haga el proceso de recreación del cv que hace actualmente pero pase los datos de esa vacante como parametro"
+- **L12** (decisión de diseño, consecuencia de L11): ordenar de mayor a menor match exige puntaje para toda la lista, así que el pre-puntaje es determinista y sin LLM (solapamiento de keywords, idioma, modalidad, seniority); el match profundo con LLM queda a demanda sobre la vacante elegida. El costo de tokens no escala con el tamaño de la lista.
+- **L13** (decisión de diseño, consecuencia de L11): el orden por antigüedad y el filtro de modalidad se resuelven del lado del servidor con los datos ya parseados (`posted_at`, texto de ubicación/título y criterios del detalle), sin depender de parámetros de filtro no verificados de LinkedIn.
+- **L14** (evidencia del spike T0, 2026-12-04): el endpoint guest de búsqueda responde 200 con 10 tarjetas por página y paginación por `start`; trae antigüedad relativa con granularidad de minutos (`Hace 4 minutos`, `Hace 13 minutos`, `Hace 50 minutos`, `Hace 4 horas`); el filtro `f_TPR=r3600` / `r86400` funciona; el detalle trae descripción completa, criterios (seniority, tipo de empleo, sectores) y cantidad de solicitantes. Throttling: **HTTP 429 a la cuarta request en ~30 segundos**. La ubicación "Cali, Valle del Cauca" devuelve el departamento completo (Palmira, etc.) y "Colombia" trae más volumen.
+- **L10** (evidencia de exploración): hoy los tres adapters de `backend/adapters/linkedin/` son solo de perfil; no existe ruta LinkedIn en `backend/routes/`; nada parsea antigüedad relativa; `requirements.txt` no tiene `requests`/`httpx`/`bs4`.
