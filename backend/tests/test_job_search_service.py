@@ -335,3 +335,75 @@ def test_get_detail_raises_when_every_provider_fails() -> None:
     provider = FakeProvider(error=JobSearchThrottled("429"))
     with pytest.raises(JobSearchThrottled):
         _service([provider]).get_detail("1")
+
+
+# ---------------------------------------------------------------------------
+# Pre-score and ordering by match.
+# ---------------------------------------------------------------------------
+
+CV_TEXT = "Desarrollador con Python, FastAPI y PostgreSQL."
+
+
+def test_prescores_are_aligned_with_the_postings() -> None:
+    provider = FakeProvider(
+        [
+            _posting("python", title="Python Developer"),
+            _posting("ruby", title="Ruby Engineer"),
+        ]
+    )
+    result = _service([provider]).search("dev", cv_text=CV_TEXT)
+
+    assert [p.id for p in result.postings] == ["python", "ruby"]
+    assert [prescore.score for prescore in result.prescores] == [100, 0]
+    assert result.prescores[0].matched_keywords == ("python",)
+
+
+def test_no_prescores_without_cv_text() -> None:
+    result = _service([FakeProvider([_posting("1")])]).search("dev")
+
+    assert result.prescores == ()
+
+
+def test_sort_by_match_orders_by_score_descending() -> None:
+    provider = FakeProvider(
+        [
+            _posting("ruby", title="Ruby Engineer", minutes_ago=5),
+            _posting("python", title="Python Developer", minutes_ago=600),
+        ]
+    )
+    result = _service([provider]).search("dev", cv_text=CV_TEXT, sort="match")
+
+    assert [p.id for p in result.postings] == ["python", "ruby"]
+    assert [prescore.score for prescore in result.prescores] == [100, 0]
+
+
+def test_sort_by_match_breaks_ties_by_recency() -> None:
+    provider = FakeProvider(
+        [
+            _posting("old", title="Python Developer", minutes_ago=600),
+            _posting("new", title="Python Developer", minutes_ago=5),
+        ]
+    )
+    result = _service([provider]).search("dev", cv_text=CV_TEXT, sort="match")
+
+    assert [p.id for p in result.postings] == ["new", "old"]
+
+
+def test_sort_by_match_requires_cv_text() -> None:
+    with pytest.raises(ValueError, match="cv_text"):
+        _service([FakeProvider([_posting("1")])]).search("dev", sort="match")
+
+
+def test_prescores_do_not_bust_the_provider_cache() -> None:
+    provider = FakeProvider([_posting("1", title="Python Developer")])
+    service = _service([provider])
+
+    service.search("dev", cv_text=CV_TEXT, sort="match")
+    service.search("dev", cv_text=CV_TEXT, sort="recent")
+
+    assert len(provider.queries) == 1
+
+
+def test_unknown_sort_is_rejected() -> None:
+    with pytest.raises(ValueError, match="sort"):
+        _service([FakeProvider([_posting("1")])]).search("dev", cv_text=CV_TEXT, sort="relevance")

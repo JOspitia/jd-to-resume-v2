@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, field_validator
 
 LanguageFilter = Literal["any", "es", "en"]
 ModalityFilter = Literal["any", "remote", "onsite", "hybrid"]
+SortOrder = Literal["recent", "match"]
 
 
 class JobSearchRequest(BaseModel):
@@ -29,6 +30,10 @@ class JobSearchRequest(BaseModel):
     start: int = Field(default=0, ge=0, description="Zero-based pagination offset")
     language: LanguageFilter = Field(default="any", description="Posting language filter")
     modality: ModalityFilter = Field(default="any", description="Work modality filter")
+    cv_id: Optional[str] = Field(
+        default=None, description="CV to score the postings against (from POST /api/jobs/cv)"
+    )
+    sort: SortOrder = Field(default="recent", description="Ordering of the result list")
 
     @field_validator("keywords")
     @classmethod
@@ -37,6 +42,14 @@ class JobSearchRequest(BaseModel):
         if not stripped:
             raise ValueError("keywords must not be blank")
         return stripped
+
+
+class JobPrescoreOut(BaseModel):
+    """Deterministic pre-score of one posting against the uploaded CV."""
+
+    score: int
+    matched_keywords: list[str] = Field(default_factory=list)
+    missing_keywords: list[str] = Field(default_factory=list)
 
 
 class JobPostingOut(BaseModel):
@@ -55,6 +68,9 @@ class JobPostingOut(BaseModel):
     description: Optional[str] = None
     criteria: dict[str, str] = Field(default_factory=dict)
     applicants_text: Optional[str] = None
+    prescore: Optional[JobPrescoreOut] = Field(
+        default=None, description="Pre-score against the uploaded CV; null without one"
+    )
 
 
 class JobSearchMeta(BaseModel):
@@ -71,11 +87,43 @@ class JobSearchResponse(BaseModel):
     meta: JobSearchMeta
 
 
+class CvUploadResponse(BaseModel):
+    """Answer of ``POST /api/jobs/cv``: the handle of the stored CV."""
+
+    cv_id: str
+    characters: int
+    language: str
+
+
+class JobMatchRequest(BaseModel):
+    """Body of ``POST /api/jobs/match``."""
+
+    cv_id: str = Field(min_length=1, description="CV uploaded through POST /api/jobs/cv")
+    job_id: str = Field(min_length=1, description="Posting to match the CV against")
+
+
+class JobMatchOut(BaseModel):
+    """Deep match between one posting and the uploaded CV."""
+
+    job_id: str
+    score: int
+    summary: str
+    strengths: list[str] = Field(default_factory=list)
+    gaps: list[str] = Field(default_factory=list)
+    english_level_required: str
+    recommendation: str
+
+
 __all__ = [
+    "CvUploadResponse",
+    "JobMatchOut",
+    "JobMatchRequest",
     "JobPostingOut",
+    "JobPrescoreOut",
     "JobSearchMeta",
     "JobSearchRequest",
     "JobSearchResponse",
     "LanguageFilter",
     "ModalityFilter",
+    "SortOrder",
 ]

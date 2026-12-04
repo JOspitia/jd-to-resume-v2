@@ -203,7 +203,14 @@ app.include_router(build_cover_letter_router(_cover_letter_service))
 # service, which owns the provider chain, the result cache and the
 # deterministic filters. The cache TTL is configurable because the guest
 # provider is throttled per IP.
+#
+# The same router also serves the CV flow: /api/jobs/cv stores the text of
+# the uploaded CV (in memory, short-lived), /api/jobs/search ranks the
+# postings against that CV and /api/jobs/match explains the choice of one
+# posting with the LLM orchestrator.
 from adapters.jobs.factory import build_job_search_providers
+from application.services.cv_text_store import CvTextStore
+from application.services.job_match_service import JobMatchService
 from application.services.job_search_service import JobSearchService
 from routes.jobs_router import build_jobs_router
 
@@ -214,7 +221,24 @@ except ValueError:
 _job_search_service = JobSearchService(
     build_job_search_providers(), cache_ttl_seconds=_jobs_cache_ttl
 )
-app.include_router(build_jobs_router(_job_search_service))
+# The CV text lives only in memory, between the upload and the match.
+_cv_text_store = CvTextStore()
+# The deep match reuses the shared LLM orchestrator and the same search
+# service the router uses, so there is one source of truth for postings.
+_job_match_service = JobMatchService(
+    llm=_llm_orchestrator,
+    search_service=_job_search_service,
+    cv_store=_cv_text_store,
+)
+app.include_router(
+    build_jobs_router(
+        _job_search_service,
+        cv_store=_cv_text_store,
+        match_service=_job_match_service,
+        storage=_storage,
+        parser=PyMuPDFParser(),
+    )
+)
 
 
 @app.get("/")

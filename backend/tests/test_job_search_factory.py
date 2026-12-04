@@ -13,6 +13,8 @@ sys.path.insert(0, ".")
 
 from adapters.jobs.factory import build_job_search_providers
 from adapters.jobs.linkedin_guest_provider import LinkedInGuestJobProvider
+from application.services.cv_text_store import CvTextStore
+from application.services.job_match_service import JobMatchService
 
 
 def test_default_configuration_uses_the_linkedin_guest_provider(monkeypatch) -> None:
@@ -55,3 +57,17 @@ def test_jobs_endpoints_are_registered_in_the_app() -> None:
 
     assert "/api/jobs/search" in paths
     assert "/api/jobs/{job_id}" in paths
+    assert "/api/jobs/cv" in paths
+    assert "/api/jobs/match" in paths
+
+
+def test_the_match_dependencies_are_wired_in_the_composition_root() -> None:
+    import main
+
+    assert isinstance(main._cv_text_store, CvTextStore)
+    assert isinstance(main._job_match_service, JobMatchService)
+    # The match service must reuse the shared LLM orchestrator and the
+    # same search service the router uses, so there is one source of truth.
+    assert main._job_match_service._llm is main._llm_orchestrator
+    assert main._job_match_service._search_service is main._job_search_service
+    assert main._job_match_service._cv_store is main._cv_text_store
