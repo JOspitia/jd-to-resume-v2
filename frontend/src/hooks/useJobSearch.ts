@@ -175,12 +175,18 @@ function describeCvError(error: unknown): JobsError {
  *
  * The backend stores the window in seconds; the form offers named
  * options. A window the form does not know (saved from another client)
- * falls back to "any": no filter, never a wrong one.
+ * falls back to the smallest bucket that covers it, the same way the
+ * backend rounds a window up: no filter would silently widen the search,
+ * and a wrong window would narrow it.
  */
 function freshnessIdFor(seconds: number | null): JobFreshnessId {
   if (!seconds) return 'any';
-  const option = JOB_FRESHNESS_OPTIONS.find((item) => item.seconds === seconds);
-  return option ? option.id : 'any';
+  const exact = JOB_FRESHNESS_OPTIONS.find((item) => item.seconds === seconds);
+  if (exact) return exact.id;
+  const covering = JOB_FRESHNESS_OPTIONS.filter(
+    (item) => item.seconds !== null && item.seconds >= seconds,
+  ).sort((a, b) => (a.seconds ?? 0) - (b.seconds ?? 0));
+  return covering.length > 0 ? covering[0].id : 'any';
 }
 
 export function useJobSearch() {

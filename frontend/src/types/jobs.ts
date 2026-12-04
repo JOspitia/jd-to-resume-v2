@@ -16,8 +16,15 @@ export type JobModalityFilter = 'any' | 'remote' | 'onsite' | 'hybrid';
 /** Ordering of the result list. */
 export type JobSortOrder = 'recent' | 'match';
 
-/** Identifier of the freshness window offered in the UI. */
-export type JobFreshnessId = 'any' | 'hour' | 'day' | 'week';
+/**
+ * Identifier of the freshness window offered in the UI.
+ *
+ * The windows are the buckets the job boards publish (24 h, 7 days,
+ * 30 days), not arbitrary minute counts: the backend rounds a request up
+ * to the smallest bucket that covers it, so offering "the last hour"
+ * would only be a label the backend does not honour.
+ */
+export type JobFreshnessId = 'any' | 'day' | 'threeDays' | 'week' | 'month';
 
 /** One freshness window: the label shown and the backend counterpart. */
 export type JobFreshnessOption = {
@@ -27,12 +34,18 @@ export type JobFreshnessOption = {
   seconds: number | null;
 };
 
-/** The freshness windows the UI offers (spec S9). */
+/**
+ * The freshness windows the UI offers (spec S9).
+ *
+ * They are the buckets the boards publish, so what the UI says is what
+ * the backend asks for: 24 hours, 3 days, 7 days and 30 days.
+ */
 export const JOB_FRESHNESS_OPTIONS: JobFreshnessOption[] = [
   { id: 'any', label: 'Cualquier fecha', seconds: null },
-  { id: 'hour', label: 'Última hora', seconds: 3600 },
   { id: 'day', label: 'Últimas 24 horas', seconds: 86400 },
+  { id: 'threeDays', label: 'Últimos 3 días', seconds: 259200 },
   { id: 'week', label: 'Última semana', seconds: 604800 },
+  { id: 'month', label: 'Último mes', seconds: 2592000 },
 ];
 
 /** The language filters the UI offers (spec S5). */

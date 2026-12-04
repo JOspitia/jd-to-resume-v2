@@ -39,8 +39,18 @@ import type {
   SavedSearchResponse,
 } from '../types/jobs';
 
-/** Ceiling of the calls that talk to a provider (search + detail + upload). */
-const JOB_TIMEOUT_MS = 60_000;
+/**
+ * Ceiling of the calls that talk to a provider (search + detail + upload).
+ *
+ * It has to stay above the worst case of the whole provider chain. A
+ * provider has a wall-clock budget of 20 s (a 15 s request timeout plus
+ * at most one 2 s retry), and the default chain has two providers, so
+ * the chain can take about 40 s before it answers with the real cause
+ * (or with the stale cache entry). The client must wait longer than
+ * that, otherwise the browser gives up while the backend is still
+ * working and the user sees a "timeout" instead of the real answer.
+ */
+const JOB_TIMEOUT_MS = 75_000;
 
 /**
  * Ceiling of the deep match: it is one LLM round-trip, the same order of

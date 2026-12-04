@@ -300,6 +300,9 @@ export function VacantesTab({ jobs, onRecreateCv }: VacantesTabProps) {
         <Section number={5} title="LA VACANTE ELEGIDA">
           <VacantesDetail
             posting={jobs.detail}
+            fallbackPosting={
+              jobs.postings.find((item) => item.id === jobs.selectedJobId) ?? null
+            }
             status={jobs.detailStatus}
             error={jobs.detailError}
             match={jobs.match}

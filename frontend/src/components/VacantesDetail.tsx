@@ -30,6 +30,17 @@ import type {
 
 export type VacantesDetailProps = {
   posting: JobPosting | null;
+  /**
+   * The same posting as the result list knows it, used when the detail
+   * request fails.
+   *
+   * The list already carries the title, the company, the location and
+   * the age of every posting. When the provider throttles the detail
+   * request, the user must still be able to take the vacancy into the
+   * generation flow: refusing would hide the action behind a failure
+   * that has nothing to do with it.
+   */
+  fallbackPosting: JobPosting | null;
   status: JobDetailStatus;
   error: JobsError | null;
   match: JobMatch | null;
@@ -44,6 +55,7 @@ export type VacantesDetailProps = {
 
 export function VacantesDetail({
   posting,
+  fallbackPosting,
   status,
   error,
   match,
@@ -63,6 +75,72 @@ export function VacantesDetail({
   }
 
   if (status === 'error' && error) {
+    // The list already knows the basics of this posting. When the detail
+    // request is refused, the user keeps the action that matters — take
+    // the vacancy into the generation flow — instead of hitting a wall.
+    if (fallbackPosting) {
+      return (
+        <div className="space-y-4">
+          <VacantesMessage
+            tone="error"
+            title="No pudimos cargar la vacante completa"
+            message={`${error.message} Te mostramos lo que ya teníamos del listado.`}
+            actionLabel="Reintentar"
+            onAction={onRetry}
+          />
+          <div className="border-2 border-border bg-card p-4 space-y-3">
+            <h3 className="font-bold font-serif text-foreground text-sm md:text-base leading-tight">
+              {fallbackPosting.title}
+            </h3>
+            <p className="text-xs text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="inline-flex items-center gap-1">
+                <Building2 className="w-3 h-3" aria-hidden="true" />
+                {fallbackPosting.company || 'Empresa no indicada'}
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <MapPin className="w-3 h-3" aria-hidden="true" />
+                {fallbackPosting.location || 'Ubicación no indicada'}
+              </span>
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {fallbackPosting.age_text && (
+                <Badge variant="info" size="sm" className="font-mono">
+                  <Clock className="w-3 h-3 mr-1" aria-hidden="true" />
+                  {fallbackPosting.age_text}
+                </Badge>
+              )}
+              <Badge variant="outline" size="sm">
+                {JOB_MODALITY_LABELS[fallbackPosting.modality] ?? fallbackPosting.modality}
+              </Badge>
+              {fallbackPosting.url && (
+                <a
+                  href={fallbackPosting.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-mono uppercase tracking-wide text-primary hover:underline"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  Ver la oferta original
+                </a>
+              )}
+            </div>
+            <Button
+              onClick={() => onRecreate(fallbackPosting)}
+              variant="primary"
+              size="md"
+              className="w-full"
+              aria-label="Recrear CV por oferta: llevarla al generador de CV"
+            >
+              <Wand2 className="w-4 h-4" aria-hidden="true" />
+              Recrear CV por oferta
+            </Button>
+            <p className="text-xs text-muted-foreground italic">
+              * Sin la descripción completa, el CV se arma con los datos del listado.
+            </p>
+          </div>
+        </div>
+      );
+    }
     return (
       <VacantesMessage
         tone="error"
