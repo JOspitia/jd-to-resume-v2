@@ -6,13 +6,14 @@ import { Button } from './ui/Button';
  * VacantesMessage — the one box every message of the tab goes through.
  *
  * The vacancy search talks to a provider that throttles and to a backend
- * that expires the uploaded CV, so the UI has to be able to say three
+ * that expires the uploaded CV, so the UI has to be able to say four
  * different things: something went wrong (and here is what to do), the
- * answer is cached and might be old, or here is a neutral note. They
- * share the same shape, so they share the same component.
+ * answer is cached and might be old, a poll has to wait for its floor,
+ * or here is a neutral note. They share the same shape, so they share
+ * the same component.
  */
 
-export type VacantesMessageTone = 'error' | 'warning' | 'info';
+export type VacantesMessageTone = 'error' | 'warning' | 'info' | 'success';
 
 export type VacantesMessageProps = {
   tone: VacantesMessageTone;
@@ -27,6 +28,7 @@ const TONE_CLASS: Record<VacantesMessageTone, string> = {
   error: 'bg-destructive/10 border-destructive text-foreground',
   warning: 'bg-warning/10 border-warning text-foreground',
   info: 'bg-info/10 border-info text-foreground',
+  success: 'bg-success/10 border-success text-foreground',
 };
 
 export function VacantesMessage({

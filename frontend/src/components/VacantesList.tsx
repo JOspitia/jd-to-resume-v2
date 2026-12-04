@@ -1,6 +1,6 @@
 import { VacantesCard } from './VacantesCard';
 import { VacantesMessage } from './VacantesMessage';
-import type { JobPosting, JobSearchMeta } from '../types/jobs';
+import type { JobPosting, JobSearchMeta, NewJobPosting } from '../types/jobs';
 
 /**
  * VacantesList — the result list of the search.
@@ -10,6 +10,11 @@ import type { JobPosting, JobSearchMeta } from '../types/jobs';
  * from the cache. A stale answer (the provider is throttling and the
  * backend served an expired cache entry) says so explicitly: those
  * postings may be out of date, and the user has to know it.
+ *
+ * It also carries the postings the last poll of a saved search found
+ * (spec S13): they are not part of the current search, so they get
+ * their own block with their own title instead of being mixed into
+ * the results.
  */
 
 export type VacantesListProps = {
@@ -19,6 +24,10 @@ export type VacantesListProps = {
   onSelect: (jobId: string) => void;
   /** True while a search is running (the previous list stays visible). */
   loading: boolean;
+  /** Postings the last poll of a saved search found (spec S13). */
+  newPostings?: NewJobPosting[];
+  /** Name of the saved search the new postings belong to. */
+  newPostingsTitle?: string;
 };
 
 export function VacantesList({
@@ -27,9 +36,44 @@ export function VacantesList({
   selectedJobId,
   onSelect,
   loading,
+  newPostings = [],
+  newPostingsTitle,
 }: VacantesListProps) {
+  const newPostingsBlock =
+    newPostings.length > 0 ? (
+      <div className="border-2 border-success p-3 space-y-2">
+        <p className="font-bold font-mono text-xs uppercase tracking-wide text-foreground">
+          Vacantes nuevas
+          {newPostingsTitle ? ` · ${newPostingsTitle}` : ''} ({newPostings.length})
+        </p>
+        <ul className="space-y-2">
+          {newPostings.map((posting) => (
+            <li key={posting.id} className="text-sm leading-snug">
+              <a
+                href={posting.url}
+                target="_blank"
+                rel="noreferrer"
+                className="font-bold underline break-words"
+              >
+                {posting.title}
+              </a>
+              <span className="text-muted-foreground">
+                {' '}
+                · {posting.company || 'Empresa no indicada'} ·{' '}
+                {posting.location || 'Ubicación no indicada'}
+              </span>
+              {posting.age_text && (
+                <span className="text-xs text-muted-foreground"> · {posting.age_text}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+    ) : null;
+
   if (postings.length === 0) {
     if (loading) return null;
+    if (newPostingsBlock) return newPostingsBlock;
     return (
       <VacantesMessage
         tone="info"
@@ -41,6 +85,8 @@ export function VacantesList({
 
   return (
     <div className="space-y-4">
+      {newPostingsBlock}
+
       {meta?.stale && (
         <VacantesMessage
           tone="warning"

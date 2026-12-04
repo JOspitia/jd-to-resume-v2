@@ -1,6 +1,6 @@
 """
-Tests for the jobs router contract: ``POST /api/jobs/search`` and
-``GET /api/jobs/{job_id}``.
+Tests for the jobs router contract: ``POST /api/jobs/search``,
+``GET /api/jobs/{job_id}`` and the saved-searches endpoints.
 
 The service is stubbed; these tests pin the HTTP shape, the validation
 errors, the failure mapping and the rate-limit scopes.
@@ -9,7 +9,7 @@ errors, the failure mapping and the rate-limit scopes.
 from __future__ import annotations
 
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from fastapi import FastAPI
@@ -18,7 +18,9 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, ".")
 
 from application.rate_limit import _RL_HITS
+from application.services.job_alert_service import JobAlertService
 from application.services.job_search_service import JobSearchResult
+from application.services.saved_search_store import SavedSearchStore
 from domain.job_match import (
     CvNotFoundError,
     JobMatch,
@@ -30,6 +32,8 @@ from domain.job_prescore import Prescore
 from routes.jobs_router import build_jobs_router
 
 POSTED_AT = datetime(2026, 12, 4, 11, 0, 0)
+POLL_NOW = datetime(2026, 12, 4, 12, 0, 0)
+POLL_INTERVAL_SECONDS = 3600
 
 
 def _posting(job_id: str = "1", **overrides) -> JobPosting:
@@ -612,3 +616,331 @@ def test_each_new_endpoint_has_its_own_rate_limit_scope(monkeypatch) -> None:
     assert client.post("/api/jobs/match", json={"cv_id": "cv-1", "job_id": "1"}).status_code == 429
     # And so has the search endpoint.
     assert client.post("/api/jobs/search", json={"keywords": "dev"}).status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Saved searches and new-posting alerts (specs S12, S13).
+# ---------------------------------------------------------------------------
+
+
+class FakeClock:
+    """A clock the test moves by hand: no sleeping, no flakiness."""
+
+    def __init__(self, now: datetime = POLL_NOW) -> None:
+        self.now = now
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, seconds: int) -> None:
+        self.now = self.now + timedelta(seconds=seconds)
+
+
+@pytest.fixture
+def clock() -> FakeClock:
+    return FakeClock()
+
+
+@pytest.fixture
+def saved_store(tmp_path, clock):
+    """A real store on a temporary file: the SQLite behaviour is the point."""
+    store = SavedSearchStore(str(tmp_path / "jobs.sqlite3"), now=clock)
+    yield store
+    store.close()
+
+
+def _client_with_saved(service: StubService, store, clock, **dependencies) -> TestClient:
+    """A client with the saved-searches dependencies wired in."""
+    alerts = JobAlertService(
+        store=store,
+        search_service=service,
+        poll_interval_seconds=POLL_INTERVAL_SECONDS,
+        now=clock,
+    )
+    app = FastAPI()
+    app.include_router(
+        build_jobs_router(
+            service,
+            saved_search_store=store,
+            alert_service=alerts,
+            **dependencies,
+        )
+    )
+    return TestClient(app)
+
+
+def test_saved_searches_are_not_configured_without_the_store() -> None:
+    response = _client(StubService()).get("/api/jobs/saved-searches")
+
+    assert response.status_code == 503
+    assert "not configured" in response.json()["detail"]
+
+
+def test_the_new_postings_are_not_configured_without_the_alert_service(
+    saved_store, clock
+) -> None:
+    app = FastAPI()
+    app.include_router(
+        build_jobs_router(StubService(), saved_search_store=saved_store)
+    )
+    client = TestClient(app)
+
+    response = client.get("/api/jobs/saved-searches/no-existe/new")
+
+    assert response.status_code == 503
+    assert "not configured" in response.json()["detail"]
+
+
+def test_polling_is_refused_when_the_alerts_are_switched_off(saved_store, clock) -> None:
+    """``JOB_ALERTS_ENABLED=0`` turns the polling off, with a clear reason."""
+    alerts = JobAlertService(
+        store=saved_store,
+        search_service=StubService(),
+        poll_interval_seconds=POLL_INTERVAL_SECONDS,
+        now=clock,
+        enabled=False,
+    )
+    app = FastAPI()
+    app.include_router(
+        build_jobs_router(
+            StubService(), saved_search_store=saved_store, alert_service=alerts
+        )
+    )
+    client = TestClient(app)
+    created = client.post(
+        "/api/jobs/saved-searches", json={"name": "Uno", "keywords": "dev"}
+    ).json()
+
+    response = client.post(f"/api/jobs/saved-searches/{created['id']}/poll")
+
+    assert response.status_code == 503
+    assert "JOB_ALERTS_ENABLED" in response.json()["detail"]
+
+
+def test_creating_a_saved_search_returns_it(saved_store, clock) -> None:
+    client = _client_with_saved(StubService(), saved_store, clock)
+
+    response = client.post(
+        "/api/jobs/saved-searches",
+        json={
+            "name": "Backend Python",
+            "keywords": "desarrollador de software",
+            "location": "Cali, Valle del Cauca",
+            "freshness_seconds": 3600,
+            "language": "en",
+            "modality": "remote",
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["name"] == "Backend Python"
+    assert body["keywords"] == "desarrollador de software"
+    assert body["location"] == "Cali, Valle del Cauca"
+    assert body["freshness_seconds"] == 3600
+    assert body["language"] == "en"
+    assert body["modality"] == "remote"
+    assert body["alerts_enabled"] is True
+    assert body["cv_id"] is None
+    assert body["new_count"] == 0
+    assert body["last_polled_at"] is None
+    assert body["id"]
+
+
+def test_creating_a_saved_search_keeps_the_cv_reference(saved_store, clock) -> None:
+    client = _client_with_saved(StubService(), saved_store, clock)
+
+    response = client.post(
+        "/api/jobs/saved-searches",
+        json={"name": "Con CV", "keywords": "dev", "cv_id": "cv-1"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["cv_id"] == "cv-1"
+
+
+@pytest.mark.parametrize("name", ["", "   "])
+def test_creating_a_saved_search_rejects_a_blank_name(saved_store, clock, name) -> None:
+    client = _client_with_saved(StubService(), saved_store, clock)
+
+    response = client.post("/api/jobs/saved-searches", json={"name": name, "keywords": "dev"})
+
+    assert response.status_code == 422
+
+
+def test_creating_a_saved_search_rejects_blank_keywords(saved_store, clock) -> None:
+    client = _client_with_saved(StubService(), saved_store, clock)
+
+    response = client.post("/api/jobs/saved-searches", json={"name": "Uno", "keywords": "  "})
+
+    assert response.status_code == 422
+
+
+def test_listing_the_saved_searches_returns_them_with_their_new_count(
+    saved_store, clock
+) -> None:
+    client = _client_with_saved(StubService(), saved_store, clock)
+    client.post("/api/jobs/saved-searches", json={"name": "Uno", "keywords": "dev"})
+
+    response = client.get("/api/jobs/saved-searches")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["saved_searches"]) == 1
+    assert body["saved_searches"][0]["name"] == "Uno"
+    assert body["saved_searches"][0]["new_count"] == 0
+
+
+def test_listing_the_saved_searches_is_empty_when_there_are_none(saved_store, clock) -> None:
+    client = _client_with_saved(StubService(), saved_store, clock)
+
+    response = client.get("/api/jobs/saved-searches")
+
+    assert response.status_code == 200
+    assert response.json() == {"saved_searches": []}
+
+
+def test_deleting_a_saved_search_removes_it(saved_store, clock) -> None:
+    client = _client_with_saved(StubService(), saved_store, clock)
+    created = client.post(
+        "/api/jobs/saved-searches", json={"name": "Uno", "keywords": "dev"}
+    ).json()
+
+    response = client.delete(f"/api/jobs/saved-searches/{created['id']}")
+
+    assert response.status_code == 200
+    assert response.json() == {"saved_search_id": created["id"], "deleted": True}
+    assert client.get("/api/jobs/saved-searches").json()["saved_searches"] == []
+
+
+def test_deleting_an_unknown_saved_search_answers_404(saved_store, clock) -> None:
+    client = _client_with_saved(StubService(), saved_store, clock)
+
+    assert client.delete("/api/jobs/saved-searches/no-existe").status_code == 404
+
+
+def test_polling_a_saved_search_returns_its_new_postings(saved_store, clock) -> None:
+    service = StubService(
+        result=JobSearchResult(
+            postings=[_posting("1"), _posting("2")], source="linkedin_guest", cached=False, stale=False
+        )
+    )
+    client = _client_with_saved(service, saved_store, clock)
+    created = client.post(
+        "/api/jobs/saved-searches", json={"name": "Uno", "keywords": "dev"}
+    ).json()
+
+    response = client.post(f"/api/jobs/saved-searches/{created['id']}/poll")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["saved_search_id"] == created["id"]
+    assert body["count"] == 2
+    assert [posting["id"] for posting in body["new_postings"]] == ["1", "2"]
+    assert body["new_postings"][0]["title"] == "Senior Python Developer - Remote Work"
+    assert body["new_postings"][0]["company"] == "Acme"
+    assert body["new_postings"][0]["age_text"] == "Hace 1 hora"
+    assert body["new_postings"][0]["url"] == "https://example.test/1"
+
+
+def test_polling_before_the_floor_answers_429_saying_when_it_can_run_again(
+    saved_store, clock
+) -> None:
+    service = StubService(
+        result=JobSearchResult(
+            postings=[_posting("1")], source="linkedin_guest", cached=False, stale=False
+        )
+    )
+    client = _client_with_saved(service, saved_store, clock)
+    created = client.post(
+        "/api/jobs/saved-searches", json={"name": "Uno", "keywords": "dev"}
+    ).json()
+    assert client.post(f"/api/jobs/saved-searches/{created['id']}/poll").status_code == 200
+
+    response = client.post(f"/api/jobs/saved-searches/{created['id']}/poll")
+
+    assert response.status_code == 429
+    detail = response.json()["detail"]
+    assert "2026-12-04T13:00:00" in detail
+    # The provider was asked only once: the floor protected it.
+    assert len(service.search_calls) == 1
+
+
+def test_polling_an_unknown_saved_search_answers_404(saved_store, clock) -> None:
+    client = _client_with_saved(StubService(), saved_store, clock)
+
+    assert client.post("/api/jobs/saved-searches/no-existe/poll").status_code == 404
+
+
+def test_polling_maps_a_provider_failure_to_503(saved_store, clock) -> None:
+    service = StubService()
+    service.search_error = JobSearchThrottled("LinkedIn throttled the request (HTTP 429).")
+    client = _client_with_saved(service, saved_store, clock)
+    created = client.post(
+        "/api/jobs/saved-searches", json={"name": "Uno", "keywords": "dev"}
+    ).json()
+
+    response = client.post(f"/api/jobs/saved-searches/{created['id']}/poll")
+
+    assert response.status_code == 503
+    assert "429" in response.json()["detail"]
+
+
+def test_the_new_postings_are_listed_without_polling_again(saved_store, clock) -> None:
+    service = StubService(
+        result=JobSearchResult(
+            postings=[_posting("1")], source="linkedin_guest", cached=False, stale=False
+        )
+    )
+    client = _client_with_saved(service, saved_store, clock)
+    created = client.post(
+        "/api/jobs/saved-searches", json={"name": "Uno", "keywords": "dev"}
+    ).json()
+    client.post(f"/api/jobs/saved-searches/{created['id']}/poll")
+
+    response = client.get(f"/api/jobs/saved-searches/{created['id']}/new")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["saved_search_id"] == created["id"]
+    assert body["count"] == 1
+    assert body["new_postings"][0]["id"] == "1"
+    # Listing is not a poll: the provider was not asked again.
+    assert len(service.search_calls) == 1
+
+
+def test_the_new_postings_of_an_unknown_saved_search_answer_404(saved_store, clock) -> None:
+    client = _client_with_saved(StubService(), saved_store, clock)
+
+    assert client.get("/api/jobs/saved-searches/no-existe/new").status_code == 404
+
+
+def test_the_saved_search_routes_do_not_shadow_the_detail_route(saved_store, clock) -> None:
+    """``/api/jobs/saved-searches`` must not be read as a job id."""
+    service = StubService(detail=_posting("4482189009"))
+    client = _client_with_saved(service, saved_store, clock)
+    client.post("/api/jobs/saved-searches", json={"name": "Uno", "keywords": "dev"})
+
+    listed = client.get("/api/jobs/saved-searches")
+    detail = client.get("/api/jobs/4482189009")
+
+    assert listed.status_code == 200
+    assert len(listed.json()["saved_searches"]) == 1
+    assert detail.status_code == 200
+    assert detail.json()["id"] == "4482189009"
+
+
+def test_each_saved_search_endpoint_has_its_own_rate_limit_scope(monkeypatch, saved_store, clock) -> None:
+    monkeypatch.setenv("RATELIMIT_ENABLED", "1")
+    monkeypatch.setenv("RATE_LIMIT_DEFAULT", "1/minute")
+    client = _client_with_saved(StubService(), saved_store, clock)
+
+    assert client.get("/api/jobs/saved-searches").status_code == 200
+    assert client.get("/api/jobs/saved-searches").status_code == 429
+    # The creation has its own budget and is still usable.
+    assert client.post(
+        "/api/jobs/saved-searches", json={"name": "Uno", "keywords": "dev"}
+    ).status_code == 200
+    assert client.post(
+        "/api/jobs/saved-searches", json={"name": "Dos", "keywords": "qa"}
+    ).status_code == 429

@@ -1,4 +1,4 @@
-import { Search, MapPin, Clock, Languages, Briefcase, ListOrdered } from 'lucide-react';
+import { Search, MapPin, Clock, Languages, Briefcase, ListOrdered, BookmarkPlus } from 'lucide-react';
 
 import { Button } from './ui/Button';
 import {
@@ -23,6 +23,10 @@ import {
  * The ordering is the last control (spec S10): "mayor match primero"
  * needs the uploaded CV, so it stays disabled until the CV is loaded —
  * the backend answers 422 when `sort=match` arrives without a `cv_id`.
+ *
+ * Under the filters there is the control that saves the search
+ * (spec S12): the user gives it a name and it is kept in the backend,
+ * so it survives a restart and can be opened again later.
  */
 
 export type VacantesFormProps = {
@@ -42,6 +46,12 @@ export type VacantesFormProps = {
   hasCv: boolean;
   loading: boolean;
   onSubmit: () => void;
+  /** Name the user gave to the search to save. */
+  savedSearchName: string;
+  onSavedSearchNameChange: (value: string) => void;
+  /** True while the search is being saved in the backend. */
+  savingSavedSearch: boolean;
+  onSaveSearch: () => void;
 };
 
 const inputClass =
@@ -68,6 +78,10 @@ export function VacantesForm({
   hasCv,
   loading,
   onSubmit,
+  savedSearchName,
+  onSavedSearchNameChange,
+  savingSavedSearch,
+  onSaveSearch,
 }: VacantesFormProps) {
   return (
     <form
@@ -199,6 +213,34 @@ export function VacantesForm({
         >
           <Search className="w-4 h-4" aria-hidden="true" />
           {loading ? 'Buscando…' : 'Buscar trabajo'}
+        </Button>
+      </div>
+
+      {/* Save the search (spec S12): it stays in the backend and can be
+          opened again later, even after a restart. */}
+      <div className="border-2 border-dashed border-border bg-muted p-3 flex flex-col sm:flex-row sm:items-end gap-3">
+        <div className="flex flex-col gap-1.5 flex-1">
+          <label htmlFor="jobs-saved-search-name" className={labelClass}>
+            <BookmarkPlus className="w-3.5 h-3.5" /> Guardar esta búsqueda
+          </label>
+          <input
+            id="jobs-saved-search-name"
+            type="text"
+            value={savedSearchName}
+            onChange={(e) => onSavedSearchNameChange(e.target.value)}
+            placeholder="e.g. Backend Python en Cali"
+            className={inputClass}
+          />
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={savingSavedSearch || !keywords.trim()}
+          onClick={onSaveSearch}
+          aria-label="Guardar la búsqueda actual con el nombre indicado"
+        >
+          <BookmarkPlus className="w-4 h-4" aria-hidden="true" />
+          {savingSavedSearch ? 'Guardando…' : 'Guardar búsqueda'}
         </Button>
       </div>
     </form>

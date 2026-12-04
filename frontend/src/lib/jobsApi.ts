@@ -11,11 +11,17 @@
  *   * `POST /api/jobs/search` — search postings (JSON body).
  *   * `GET  /api/jobs/{id}`   — the full posting.
  *   * `POST /api/jobs/match`  — the deep match of one posting.
+ *   * `GET  /api/jobs/saved-searches` — the saved searches and their new counts.
+ *   * `POST /api/jobs/saved-searches` — save the current search.
+ *   * `DELETE /api/jobs/saved-searches/{id}` — forget a saved search.
+ *   * `POST /api/jobs/saved-searches/{id}/poll` — poll one search now.
+ *   * `GET  /api/jobs/saved-searches/{id}/new` — what the last poll found.
  *
  * Errors are never swallowed: a failed call rejects with a
  * `JobsApiError` that carries the HTTP status and the server's own
  * message, so the UI can tell a throttled provider (503) from an expired
- * CV (404) from an invalid request (422).
+ * CV (404) from an invalid request (422) from a poll that arrived too
+ * soon (429).
  */
 
 import { apiUrl, fetchWithTimeout } from './api';
@@ -25,6 +31,12 @@ import type {
   JobPosting,
   JobSearchRequest,
   JobSearchResponse,
+  SavedSearchCreateRequest,
+  SavedSearchDeleteResponse,
+  SavedSearchListResponse,
+  SavedSearchNewResponse,
+  SavedSearchPollResponse,
+  SavedSearchResponse,
 } from '../types/jobs';
 
 /** Ceiling of the calls that talk to a provider (search + detail + upload). */
@@ -192,6 +204,74 @@ export async function matchJob(cvId: string, jobId: string): Promise<JobMatch> {
     },
     MATCH_TIMEOUT_MS,
     'No pudimos calcular el match.',
+  );
+}
+
+/** Lists the saved searches with how many new postings each one has. */
+export async function listSavedSearches(): Promise<SavedSearchListResponse> {
+  return request<SavedSearchListResponse>(
+    '/api/jobs/saved-searches',
+    { method: 'GET' },
+    JOB_TIMEOUT_MS,
+    'No pudimos cargar tus búsquedas guardadas.',
+  );
+}
+
+/** Saves the current search under a name. */
+export async function createSavedSearch(
+  payload: SavedSearchCreateRequest,
+): Promise<SavedSearchResponse> {
+  return request<SavedSearchResponse>(
+    '/api/jobs/saved-searches',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    JOB_TIMEOUT_MS,
+    'No pudimos guardar la búsqueda.',
+  );
+}
+
+/** Forgets a saved search. */
+export async function deleteSavedSearch(
+  savedSearchId: string,
+): Promise<SavedSearchDeleteResponse> {
+  return request<SavedSearchDeleteResponse>(
+    `/api/jobs/saved-searches/${encodeURIComponent(savedSearchId)}`,
+    { method: 'DELETE' },
+    JOB_TIMEOUT_MS,
+    'No pudimos borrar la búsqueda guardada.',
+  );
+}
+
+/**
+ * Polls one saved search now.
+ *
+ * The backend refuses it with 429 when the search was polled too
+ * recently: the provider limits per IP and the polling is what drains
+ * that budget fastest.
+ */
+export async function pollSavedSearch(
+  savedSearchId: string,
+): Promise<SavedSearchPollResponse> {
+  return request<SavedSearchPollResponse>(
+    `/api/jobs/saved-searches/${encodeURIComponent(savedSearchId)}/poll`,
+    { method: 'POST' },
+    JOB_TIMEOUT_MS,
+    'No pudimos buscar vacantes nuevas.',
+  );
+}
+
+/** Reads the postings the last poll of a saved search found. */
+export async function getSavedSearchNewPostings(
+  savedSearchId: string,
+): Promise<SavedSearchNewResponse> {
+  return request<SavedSearchNewResponse>(
+    `/api/jobs/saved-searches/${encodeURIComponent(savedSearchId)}/new`,
+    { method: 'GET' },
+    JOB_TIMEOUT_MS,
+    'No pudimos cargar las vacantes nuevas.',
   );
 }
 

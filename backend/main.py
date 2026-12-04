@@ -114,6 +114,7 @@ app.state.limiter = limiter  # kept for backward-compat introspection in tests
 # underscores in front of the re-export names preserve the historical
 # names that tests + external scripts rely on.
 from application.paths import (
+    JOBS_DB_PATH as _JOBS_DB_PATH,  # noqa: F401  — re-exported
     OUTPUT_DIR as _OUTPUT_DIR,  # noqa: F401  — re-exported
     PHOTOS_DIR as _PHOTOS_DIR,  # noqa: F401  — re-exported
 )
@@ -210,8 +211,13 @@ app.include_router(build_cover_letter_router(_cover_letter_service))
 # posting with the LLM orchestrator.
 from adapters.jobs.factory import build_job_search_providers
 from application.services.cv_text_store import CvTextStore
+from application.services.job_alert_service import (
+    DEFAULT_POLL_INTERVAL_SECONDS,
+    JobAlertService,
+)
 from application.services.job_match_service import JobMatchService
 from application.services.job_search_service import JobSearchService
+from application.services.saved_search_store import SavedSearchStore
 from routes.jobs_router import build_jobs_router
 
 try:
@@ -230,6 +236,30 @@ _job_match_service = JobMatchService(
     search_service=_job_search_service,
     cv_store=_cv_text_store,
 )
+
+# Saved searches and the new-vacancy alerts (specs S12, S13).
+#
+# The saved searches live in SQLite (``JOBS_DB_PATH``) because the
+# moment of the last poll has to survive a restart of the backend: the
+# polling floor is computed from it, and a floor that forgets on every
+# restart would hammer the provider exactly when it limits per IP.
+#
+# ``JOB_ALERTS_ENABLED=0`` switches the polling off; the floor itself
+# is configurable with ``JOB_ALERT_POLL_INTERVAL_SECONDS`` (one hour by
+# default).
+_saved_search_store = SavedSearchStore(_JOBS_DB_PATH)
+try:
+    _job_alert_poll_interval = int(
+        os.getenv("JOB_ALERT_POLL_INTERVAL_SECONDS", str(DEFAULT_POLL_INTERVAL_SECONDS))
+    )
+except ValueError:
+    _job_alert_poll_interval = DEFAULT_POLL_INTERVAL_SECONDS
+_job_alert_service = JobAlertService(
+    store=_saved_search_store,
+    search_service=_job_search_service,
+    poll_interval_seconds=_job_alert_poll_interval,
+    enabled=os.getenv("JOB_ALERTS_ENABLED", "1") != "0",
+)
 app.include_router(
     build_jobs_router(
         _job_search_service,
@@ -237,6 +267,8 @@ app.include_router(
         match_service=_job_match_service,
         storage=_storage,
         parser=PyMuPDFParser(),
+        saved_search_store=_saved_search_store,
+        alert_service=_job_alert_service,
     )
 )
 

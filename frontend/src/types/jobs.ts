@@ -156,3 +156,81 @@ export type JobMatch = {
   english_level_required: string;
   recommendation: string;
 };
+
+/**
+ * One saved search (spec S12).
+ *
+ * It carries the filters the user chose, the CV it was saved with (if
+ * any) and how many postings the last poll found that were not seen
+ * before (spec S13).
+ */
+export type SavedSearch = {
+  id: string;
+  name: string;
+  keywords: string;
+  location: string | null;
+  freshness_seconds: number | null;
+  language: string;
+  modality: string;
+  cv_id: string | null;
+  created_at: string | null;
+  /** Moment of the last poll; null when it was never polled. */
+  last_polled_at: string | null;
+  alerts_enabled: boolean;
+  /** Postings the last poll found that were not seen before. */
+  new_count: number;
+};
+
+/**
+ * A posting the alert found, in the reduced shape the alert exposes:
+ * enough to show it and to open it, without asking the provider again.
+ */
+export type NewJobPosting = {
+  id: string;
+  title: string;
+  company: string;
+  location: string;
+  age_text: string | null;
+  url: string;
+};
+
+/** Body of `POST /api/jobs/saved-searches`. */
+export type SavedSearchCreateRequest = {
+  name: string;
+  keywords: string;
+  location?: string;
+  freshness_seconds?: number;
+  language?: JobLanguageFilter;
+  modality?: JobModalityFilter;
+  cv_id?: string;
+  alerts_enabled?: boolean;
+};
+
+/** Answer of `GET /api/jobs/saved-searches`. */
+export type SavedSearchListResponse = {
+  saved_searches: SavedSearch[];
+};
+
+/** Answer of `POST /api/jobs/saved-searches` (one saved search). */
+export type SavedSearchResponse = SavedSearch;
+
+/** Answer of `DELETE /api/jobs/saved-searches/{id}`. */
+export type SavedSearchDeleteResponse = {
+  saved_search_id: string;
+  deleted: boolean;
+};
+
+/** Answer of `GET /api/jobs/saved-searches/{id}/new`. */
+export type SavedSearchNewResponse = {
+  saved_search_id: string;
+  new_postings: NewJobPosting[];
+  count: number;
+};
+
+/** Answer of `POST /api/jobs/saved-searches/{id}/poll`. */
+export type SavedSearchPollResponse = SavedSearchNewResponse & {
+  /** False when the floor stopped the poll (nothing was asked). */
+  polled: boolean;
+  /** When the search may be polled again. */
+  next_poll_at: string | null;
+};

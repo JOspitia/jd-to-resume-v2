@@ -2,8 +2,12 @@ import { useCallback, useRef, useState } from 'react';
 
 import {
   JobsApiError,
+  createSavedSearch,
+  deleteSavedSearch,
   getJob,
+  listSavedSearches,
   matchJob,
+  pollSavedSearch,
   searchJobs,
   uploadCv,
 } from '../lib/jobsApi';
@@ -17,20 +21,25 @@ import {
   type JobSearchMeta,
   type JobSearchRequest,
   type JobSortOrder,
+  type NewJobPosting,
+  type SavedSearch,
+  type SavedSearchCreateRequest,
 } from '../types/jobs';
 
 /**
  * useJobSearch — the state machine of the "Vacantes" tab.
  *
- * It owns four independent pieces of state:
+ * It owns five independent pieces of state:
  *   1. the uploaded CV (`cv_id` handle returned by `POST /api/jobs/cv`),
  *   2. the filters of the search,
  *   3. the result list and its meta (source / cached / stale),
- *   4. the selected posting, its detail and the deep match.
+ *   4. the selected posting, its detail and the deep match,
+ *   5. the saved searches and the new-posting alerts (specs S12, S13).
  *
  * Every error is kept, never swallowed: each one carries a `kind` that
  * the UI turns into the right message (a throttled provider offers a
- * retry, an expired CV asks for the CV again).
+ * retry, an expired CV asks for the CV again, a poll that arrived too
+ * soon says when it can run again).
  */
 
 /** Status of the CV upload. */
@@ -45,6 +54,9 @@ export type JobDetailStatus = 'idle' | 'loading' | 'ready' | 'error';
 /** Status of the deep match. */
 export type JobMatchStatus = 'idle' | 'loading' | 'success' | 'error';
 
+/** Status of the list of saved searches. */
+export type SavedSearchStatus = 'idle' | 'loading' | 'ready' | 'error';
+
 /**
  * What went wrong, in the terms the UI needs.
  *
@@ -52,6 +64,7 @@ export type JobMatchStatus = 'idle' | 'loading' | 'success' | 'error';
  *   * `cv_expired` — the `cv_id` is unknown or expired (404): ask for the CV again.
  *   * `not_found`  — the posting is gone (404).
  *   * `invalid`    — the request was rejected (422).
+ *   * `too_soon`   — the poll arrived before the floor (429): say when it can run.
  *   * `network`    — the request never reached the server.
  *   * `generic`    — anything else.
  */
@@ -60,6 +73,7 @@ export type JobsErrorKind =
   | 'cv_expired'
   | 'not_found'
   | 'invalid'
+  | 'too_soon'
   | 'network'
   | 'generic';
 
@@ -114,6 +128,16 @@ function describeError(error: unknown): JobsError {
         kind: 'invalid',
         message: 'La búsqueda no es válida. Revisá los filtros e intentá de nuevo.' + suffix,
       };
+    case 429:
+      // The backend refuses a poll that arrives before the floor: the
+      // provider limits per IP and the polling is what drains that
+      // budget fastest. The detail says when it can run again.
+      return {
+        kind: 'too_soon',
+        message:
+          'Esta búsqueda guardada se consultó hace poco y todavía no se puede consultar de nuevo: la fuente de vacantes limita las consultas por IP y no queremos agotarla. El detalle del servidor dice cuándo se puede volver a consultar.' +
+          suffix,
+      };
     case 0:
       return {
         kind: 'network',
@@ -144,6 +168,19 @@ function describeCvError(error: unknown): JobsError {
     };
   }
   return describeError(error);
+}
+
+/**
+ * The freshness window of a saved search, as the form offers it.
+ *
+ * The backend stores the window in seconds; the form offers named
+ * options. A window the form does not know (saved from another client)
+ * falls back to "any": no filter, never a wrong one.
+ */
+function freshnessIdFor(seconds: number | null): JobFreshnessId {
+  if (!seconds) return 'any';
+  const option = JOB_FRESHNESS_OPTIONS.find((item) => item.seconds === seconds);
+  return option ? option.id : 'any';
 }
 
 export function useJobSearch() {
@@ -184,6 +221,22 @@ export function useJobSearch() {
   const [match, setMatch] = useState<JobMatch | null>(null);
   const [matchStatus, setMatchStatus] = useState<JobMatchStatus>('idle');
   const [matchError, setMatchError] = useState<JobsError | null>(null);
+
+  // === Saved searches and alerts (specs S12, S13) ===
+
+  const [savedSearches, setSavedSearches] = useState<SavedSearch[]>([]);
+  const [savedSearchStatus, setSavedSearchStatus] = useState<SavedSearchStatus>('idle');
+  const [savedSearchError, setSavedSearchError] = useState<JobsError | null>(null);
+  /** The name the user typed for the search to save. */
+  const [savedSearchName, setSavedSearchName] = useState('');
+  const [savingSavedSearch, setSavingSavedSearch] = useState(false);
+  /** The saved search being polled right now (null when none is). */
+  const [pollingSavedSearchId, setPollingSavedSearchId] = useState<string | null>(null);
+  /** The postings the last poll found, and the search they belong to. */
+  const [newPostings, setNewPostings] = useState<NewJobPosting[]>([]);
+  const [newPostingsSearchId, setNewPostingsSearchId] = useState<string | null>(null);
+  /** The saved search that was just loaded into the form. */
+  const [openedSavedSearchName, setOpenedSavedSearchName] = useState<string | null>(null);
 
   /**
    * The last operation that failed, so "Reintentar" can repeat exactly
@@ -330,10 +383,155 @@ export function useJobSearch() {
   }, [cvId, selectedJobId]);
 
   /**
+   * Loads the saved searches and how many new postings each one has.
+   *
+   * It never polls: the backend answers with what the last poll found.
+   */
+  const handleLoadSavedSearches = useCallback(async () => {
+    setSavedSearchStatus('loading');
+    try {
+      const response = await listSavedSearches();
+      setSavedSearches(response.saved_searches);
+      setSavedSearchStatus('ready');
+    } catch (err) {
+      setSavedSearchError(describeError(err));
+      setSavedSearchStatus('error');
+    }
+  }, []);
+
+  /** Saves the current search under the name the user typed. */
+  const handleSaveSearch = useCallback(async () => {
+    const name = savedSearchName.trim();
+    const trimmedKeywords = keywords.trim();
+    if (!name) {
+      setSavedSearchError({
+        kind: 'invalid',
+        message:
+          'Escribí un nombre para la búsqueda guardada (por ejemplo "Backend Python").',
+      });
+      return;
+    }
+    if (!trimmedKeywords) {
+      setSavedSearchError({
+        kind: 'invalid',
+        message:
+          'No hay ningún cargo en el formulario: escribí uno antes de guardar la búsqueda.',
+      });
+      return;
+    }
+
+    const request: SavedSearchCreateRequest = {
+      name,
+      keywords: trimmedKeywords,
+      language,
+      modality,
+    };
+    const trimmedLocation = location.trim();
+    if (trimmedLocation) request.location = trimmedLocation;
+    const freshnessOption = JOB_FRESHNESS_OPTIONS.find(
+      (option) => option.id === freshness,
+    );
+    if (freshnessOption?.seconds) request.freshness_seconds = freshnessOption.seconds;
+    if (cvId) request.cv_id = cvId;
+
+    setSavingSavedSearch(true);
+    setSavedSearchError(null);
+    try {
+      await createSavedSearch(request);
+      setSavedSearchName('');
+      setOpenedSavedSearchName(null);
+      await handleLoadSavedSearches();
+    } catch (err) {
+      setSavedSearchError(describeError(err));
+    } finally {
+      setSavingSavedSearch(false);
+    }
+  }, [
+    cvId,
+    freshness,
+    handleLoadSavedSearches,
+    keywords,
+    language,
+    location,
+    modality,
+    savedSearchName,
+  ]);
+
+  /** Forgets a saved search (the backend also forgets its postings). */
+  const handleDeleteSavedSearch = useCallback(
+    async (savedSearchId: string) => {
+      setSavedSearchError(null);
+      try {
+        await deleteSavedSearch(savedSearchId);
+        if (newPostingsSearchId === savedSearchId) {
+          setNewPostings([]);
+          setNewPostingsSearchId(null);
+        }
+        await handleLoadSavedSearches();
+      } catch (err) {
+        setSavedSearchError(describeError(err));
+      }
+    },
+    [handleLoadSavedSearches, newPostingsSearchId],
+  );
+
+  /**
+   * Polls one saved search now.
+   *
+   * The backend refuses it when the floor has not elapsed (429): the
+   * error then says when the search can run again.
+   */
+  const handlePollSavedSearch = useCallback(
+    async (savedSearchId: string) => {
+      setPollingSavedSearchId(savedSearchId);
+      setSavedSearchError(null);
+      try {
+        const response = await pollSavedSearch(savedSearchId);
+        setNewPostings(response.new_postings);
+        setNewPostingsSearchId(savedSearchId);
+        await handleLoadSavedSearches();
+      } catch (err) {
+        setSavedSearchError(describeError(err));
+      } finally {
+        setPollingSavedSearchId(null);
+      }
+    },
+    [handleLoadSavedSearches],
+  );
+
+  /** Loads the filters of a saved search into the form again. */
+  const handleOpenSavedSearch = useCallback(
+    (savedSearchId: string) => {
+      const saved = savedSearches.find((item) => item.id === savedSearchId);
+      if (!saved) return;
+
+      setKeywords(saved.keywords);
+      setLocation(saved.location ?? '');
+      setFreshness(freshnessIdFor(saved.freshness_seconds));
+      setLanguage(
+        saved.language === 'es' || saved.language === 'en' ? saved.language : 'any',
+      );
+      setModality(
+        saved.modality === 'remote' ||
+          saved.modality === 'onsite' ||
+          saved.modality === 'hybrid'
+          ? saved.modality
+          : 'any',
+      );
+      // The CV the search was saved with, when the session has none:
+      // the user gets the same comparison he had when he saved it.
+      if (saved.cv_id && !cvId) setCvId(saved.cv_id);
+      setOpenedSavedSearchName(saved.name);
+    },
+    [cvId, savedSearches],
+  );
+
+  /**
    * Clears the whole tab: the CV handle, the filters and the results.
    *
    * The "Nuevo" button of the tool resets every flow, so the vacancy
-   * search is part of it.
+   * search is part of it. The saved searches themselves stay: they live
+   * in the backend and the user asked for them to survive.
    */
   const reset = useCallback(() => {
     setCvFile(null);
@@ -359,6 +557,15 @@ export function useJobSearch() {
     setMatch(null);
     setMatchStatus('idle');
     setMatchError(null);
+    // The saved searches stay in the list (they are persisted in the
+    // backend); what the tab owned of them is cleared.
+    setSavedSearchName('');
+    setSavedSearchError(null);
+    setNewPostings([]);
+    setNewPostingsSearchId(null);
+    setOpenedSavedSearchName(null);
+    setPollingSavedSearchId(null);
+    setSavingSavedSearch(false);
     lastFailedAction.current = null;
   }, []);
 
@@ -417,6 +624,22 @@ export function useJobSearch() {
     matchStatus,
     matchError,
     handleMatch,
+    // Saved searches and alerts
+    savedSearches,
+    savedSearchStatus,
+    savedSearchError,
+    savedSearchName,
+    setSavedSearchName,
+    savingSavedSearch,
+    pollingSavedSearchId,
+    newPostings,
+    newPostingsSearchId,
+    openedSavedSearchName,
+    handleLoadSavedSearches,
+    handleSaveSearch,
+    handleDeleteSavedSearch,
+    handlePollSavedSearch,
+    handleOpenSavedSearch,
     // Retry
     handleRetry,
     // Reset

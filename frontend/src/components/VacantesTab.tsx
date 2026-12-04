@@ -1,12 +1,12 @@
-import { FileText, UploadCloud, Search } from 'lucide-react';
-import type { ChangeEvent } from 'react';
+import { FileText, UploadCloud, Search, FolderOpen, RefreshCw, Trash2 } from 'lucide-react';
+import { useEffect, type ChangeEvent } from 'react';
 
 import { Section } from './Section';
 import { VacantesForm } from './VacantesForm';
 import { VacantesList } from './VacantesList';
 import { VacantesDetail } from './VacantesDetail';
 import { VacantesMessage } from './VacantesMessage';
-import { buttonVariants } from './ui/Button';
+import { Button, buttonVariants } from './ui/Button';
 import { cn } from '../lib/utils';
 import type { JobSearchState } from '../hooks/useJobSearch';
 import type { JobPosting } from '../types/jobs';
@@ -20,8 +20,9 @@ import type { JobPosting } from '../types/jobs';
  *   1. the CV the postings are compared against (spec S8),
  *   2. the filters of the search (specs S5 and S9),
  *   3. the list, with the relative age and the pre-score (specs S3, S10),
- *   4. the detail of the selected posting and the deep match (spec S6),
- *   5. the action that takes the vacancy into the generation flow
+ *   4. the saved searches and the vacantes they found (specs S12, S13),
+ *   5. the detail of the selected posting and the deep match (spec S6),
+ *   6. the action that takes the vacancy into the generation flow
  *      (spec S11).
  *
  * The state lives in `useJobSearch`, one level up, so switching to the
@@ -40,6 +41,19 @@ export function VacantesTab({ jobs, onRecreateCv }: VacantesTabProps) {
     if (!file) return;
     void jobs.handleCvFile(file);
   };
+
+  // The saved searches live in the backend: they are loaded when the
+  // tab opens (they survive a restart, the tab does not have to).
+  const { handleLoadSavedSearches } = jobs;
+  useEffect(() => {
+    void handleLoadSavedSearches();
+  }, [handleLoadSavedSearches]);
+
+  const showResults =
+    jobs.postings.length > 0 || jobs.status === 'searching' || jobs.newPostings.length > 0;
+
+  const newPostingsTitle =
+    jobs.savedSearches.find((saved) => saved.id === jobs.newPostingsSearchId)?.name ?? undefined;
 
   return (
     <div className="space-y-6">
@@ -116,6 +130,10 @@ export function VacantesTab({ jobs, onRecreateCv }: VacantesTabProps) {
             hasCv={!!jobs.cvId}
             loading={jobs.status === 'searching'}
             onSubmit={() => void jobs.handleSearch()}
+            savedSearchName={jobs.savedSearchName}
+            onSavedSearchNameChange={jobs.setSavedSearchName}
+            savingSavedSearch={jobs.savingSavedSearch}
+            onSaveSearch={() => void jobs.handleSaveSearch()}
           />
 
           {jobs.status === 'error' && jobs.error && (
@@ -139,7 +157,7 @@ export function VacantesTab({ jobs, onRecreateCv }: VacantesTabProps) {
       </Section>
 
       {/* 3. The list */}
-      {(jobs.postings.length > 0 || jobs.status === 'searching') && (
+      {showResults && (
         <Section number={3} title="RESULTADOS">
           <VacantesList
             postings={jobs.postings}
@@ -147,13 +165,139 @@ export function VacantesTab({ jobs, onRecreateCv }: VacantesTabProps) {
             selectedJobId={jobs.selectedJobId}
             onSelect={(jobId) => void jobs.handleSelectJob(jobId)}
             loading={jobs.status === 'searching'}
+            newPostings={jobs.newPostings}
+            newPostingsTitle={newPostingsTitle}
           />
         </Section>
       )}
 
-      {/* 4. The selected posting */}
+      {/* 4. The saved searches and their alerts (specs S12, S13) */}
+      <Section
+        number={4}
+        title="BÚSQUEDAS GUARDADAS"
+        action={
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void jobs.handleLoadSavedSearches()}
+            aria-label="Actualizar la lista de búsquedas guardadas"
+          >
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" /> Actualizar
+          </Button>
+        }
+      >
+        <div className="space-y-3">
+          {jobs.savedSearchError && (
+            <VacantesMessage
+              tone={jobs.savedSearchError.kind === 'too_soon' ? 'warning' : 'error'}
+              title={
+                jobs.savedSearchError.kind === 'too_soon'
+                  ? 'Esta búsqueda todavía no se puede consultar'
+                  : 'No pudimos gestionar tus búsquedas guardadas'
+              }
+              message={jobs.savedSearchError.message}
+            />
+          )}
+
+          {jobs.openedSavedSearchName && (
+            <VacantesMessage
+              tone="success"
+              title="Búsqueda cargada en el formulario"
+              message={`Cargamos “${jobs.openedSavedSearchName}” con sus filtros: tocá “Buscar trabajo” para ver las vacantes.`}
+            />
+          )}
+
+          {jobs.savedSearches.length === 0 && jobs.savedSearchStatus !== 'loading' && (
+            <VacantesMessage
+              tone="info"
+              title="Todavía no guardaste ninguna búsqueda"
+              message="Escribí un cargo en el formulario de arriba, poné un nombre y tocá “Guardar búsqueda”. Después la podés volver a abrir y te avisamos de las vacantes nuevas."
+            />
+          )}
+
+          {jobs.savedSearchStatus === 'loading' && (
+            <p className="text-xs text-muted-foreground font-mono uppercase tracking-wide">
+              Cargando tus búsquedas guardadas…
+            </p>
+          )}
+
+          {jobs.savedSearches.length > 0 && (
+            <ul className="space-y-3">
+              {jobs.savedSearches.map((saved) => {
+                const isPolling = jobs.pollingSavedSearchId === saved.id;
+                return (
+                  <li
+                    key={saved.id}
+                    className="border-2 border-border bg-card p-3 flex flex-col gap-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-bold break-words">{saved.name}</p>
+                      {saved.new_count > 0 && (
+                        <span className="font-mono text-xs uppercase tracking-wide border-2 border-success px-2 py-0.5">
+                          {saved.new_count} nueva{saved.new_count === 1 ? '' : 's'}
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-xs text-muted-foreground break-words">
+                      {saved.keywords}
+                      {saved.location ? ` · ${saved.location}` : ''}
+                      {saved.language !== 'any' ? ` · idioma ${saved.language}` : ''}
+                      {saved.modality !== 'any' ? ` · ${saved.modality}` : ''}
+                    </p>
+
+                    <p className="text-xs text-muted-foreground font-mono uppercase tracking-wide">
+                      {saved.last_polled_at
+                        ? `Última consulta: ${new Date(saved.last_polled_at).toLocaleString()}`
+                        : 'Sin consultar todavía'}
+                    </p>
+
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => jobs.handleOpenSavedSearch(saved.id)}
+                        aria-label={`Abrir la búsqueda guardada ${saved.name}`}
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" /> Abrir
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={isPolling}
+                        onClick={() => void jobs.handlePollSavedSearch(saved.id)}
+                        aria-label={`Buscar vacantes nuevas en la búsqueda guardada ${saved.name}`}
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                        {isPolling ? 'Buscando…' : 'Buscar nuevas'}
+                      </Button>
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        onClick={() => void jobs.handleDeleteSavedSearch(saved.id)}
+                        aria-label={`Borrar la búsqueda guardada ${saved.name}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" /> Borrar
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          <p className="text-xs text-muted-foreground italic">
+            <Search className="w-3.5 h-3.5 inline mr-1" aria-hidden="true" />
+            “Buscar nuevas” consulta la fuente de vacantes, que limita las consultas por IP:
+            cada búsqueda se consulta como máximo una vez por hora (el piso es configurable
+            en el backend) y el aviso dice cuándo se puede volver a consultar.
+          </p>
+        </div>
+      </Section>
+
+      {/* 5. The selected posting */}
       {jobs.selectedJobId && (
-        <Section number={4} title="LA VACANTE ELEGIDA">
+        <Section number={5} title="LA VACANTE ELEGIDA">
           <VacantesDetail
             posting={jobs.detail}
             status={jobs.detailStatus}

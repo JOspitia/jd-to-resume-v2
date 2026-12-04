@@ -30,6 +30,10 @@ Branch de trabajo: `feat/job-search` (sale de `main`).
 
 **S11** — Acción por vacante: "dar la opción de recrear cv por oferta entonces haga el proceso de recreación del cv que hace actualmente pero pase los datos de esa vacante como parametro". La generación actual recibe los datos de la vacante elegida como parámetros.
 
+**S12** — Búsquedas guardadas: el usuario puede guardar una búsqueda (cargo, ubicación, frescura, idioma, modalidad) y recuperarla después.
+
+**S13** — Alertas: el usuario recibe aviso de las vacantes nuevas que aparecen en sus búsquedas guardadas. El polling nunca puede ser más frecuente que el piso configurado, porque el proveedor limita por IP y el polling es lo que más rápido lo agota.
+
 ## Tasks (work-unit commits)
 
 - **T0** · *Spike de factibilidad de fuentes* · specs: S2, S3, S4
@@ -63,7 +67,10 @@ Branch de trabajo: `feat/job-search` (sale de `main`).
    - Commit: `feat(jobs): add Vacantes tab to ToolApp`.
 
 - **T5** · *Búsquedas guardadas y alertas* · specs: S6
-   - Persistencia de búsquedas y de vacantes vistas; polling de baja frecuencia con cache.
+   - Persistencia en SQLite (`sqlite3` de stdlib, sin dependencia nueva) de las búsquedas guardadas y de las vacantes ya vistas.
+   - Polling de baja frecuencia con cache: nunca más seguido que el piso configurable (por defecto 60 min), aunque el backend se reinicie.
+   - La UI lista las búsquedas guardadas y avisa de las vacantes nuevas.
+   - Interruptor `JOB_ALERTS_ENABLED=0` para apagar el polling.
    - Commit: `feat(jobs): add saved searches and new-job alerts`.
 
 - **T6** · *Tests, docs y cierre* · specs: S1-S7
@@ -101,3 +108,8 @@ Branch de trabajo: `feat/job-search` (sale de `main`).
 - **L26** (evidencia T4, 2026-12-04, smoke test en vivo contra el backend real): `POST /api/jobs/cv` devolvió `cv_id` con 2736 caracteres e idioma `en`; `POST /api/jobs/search` con `sort=match` devolvió 10 vacantes de LinkedIn guest ordenadas por pre-score (Senior Python Developer 100, Senior Java 50, Full-Stack Django+React 40, Junior AI 17); `POST /api/jobs/match` devolvió puntaje 55, resumen, strengths, gaps, `english_level_required: b2` y recomendación, usando el LLM real configurado.
 - **L27** (defecto encontrado en el smoke test y corregido): el match profundo hacía un fetch del detalle al proveedor en cada llamada, sin cache, así que con el throttling de LinkedIn fallaba con 503 seguido. Se agregó cache de detalle con el mismo TTL del listado (y degradación a la entrada vencida cuando el proveedor rechaza). El primer match tras una búsqueda fresca puede seguir dando 503; el reintento usa la cache.
 - **L28** (evidencia T4): `npm run build` del front compila sin errores; `npm run lint` no reporta ningún problema nuevo (los 8 que reporta son pre-existentes en `main`: refs durante render, `setState` en efecto y fast-refresh).
+- **L29** (evidencia T5, 2026-12-04, smoke test en vivo contra el backend real): `POST /api/jobs/saved-searches` creó la búsqueda "Dev Cali"; el poll encontró vacantes nuevas reales, entre ellas "Solidity Developer - Remote Work" con `Hace 55 minutos`; el segundo poll responde **429** diciendo exactamente cuándo puede volver a correr; `GET .../new` devuelve lo encontrado; el borrado elimina la búsqueda y sus vacantes vistas.
+- **L30** (decisión de diseño T5): el piso de polling vive en el servicio de alertas, no en el router, y el `last_polled_at` se persiste en SQLite, así que el piso sobrevive un reinicio del backend. Un proveedor que rechaza igual consume el piso: el piso protege al proveedor, no premia el fallo.
+- **L31** (decisión de diseño T5): la tabla de vacantes vistas guarda también el payload (título, empresa, ubicación, antigüedad, url) para poder mostrar lo nuevo sin pedir el detalle de cada vacante al proveedor — el detalle es el recurso escaso.
+- **L32** (decisión de diseño T5): el polling es manual desde la UI (botón "Buscar nuevas"), no hay scheduler en background. Motivo: un hilo de polling en el proceso del backend se duplica con `uvicorn --reload` y es la vía más rápida de agotar el límite por IP. `poll_all()` existe en el servicio pero no se expone por HTTP.
+- **L33** (interruptor): `JOB_ALERTS_ENABLED=0` apaga las alertas; `JOB_ALERT_POLL_INTERVAL_SECONDS` fija el piso (3600 s por defecto). La base SQLite vive en `backend/output/jobs.sqlite3`, dentro del directorio ignorado por git.

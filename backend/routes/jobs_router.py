@@ -8,6 +8,11 @@ Job-search endpoints:
     * ``GET  /api/jobs/{job_id}`` — full posting (description, criteria)
     * ``POST /api/jobs/cv`` — upload the CV the postings are matched against
     * ``POST /api/jobs/match`` — deep match of one posting against that CV
+    * ``GET  /api/jobs/saved-searches`` — the saved searches and their new counts
+    * ``POST /api/jobs/saved-searches`` — save the current search
+    * ``DELETE /api/jobs/saved-searches/{id}`` — forget a saved search
+    * ``POST /api/jobs/saved-searches/{id}/poll`` — poll one search now
+    * ``GET  /api/jobs/saved-searches/{id}/new`` — what the last poll found
 
 Each one is rate limited under its own scope: the search and the detail
 cost a request to an external provider that throttles aggressively, and
@@ -15,9 +20,16 @@ the match costs an LLM call. A provider that refuses is reported as
 ``503`` with the real cause, never as an empty result: an empty list
 would read as "there are no vacancies".
 
-The new dependencies (CV store, match service, storage, parser) are
-optional: when one is missing the corresponding endpoint answers ``503``
-("not configured") instead of the app failing to build.
+The new dependencies (CV store, match service, storage, parser, saved
+search store, alerts service) are optional: when one is missing the
+corresponding endpoint answers ``503`` ("not configured") instead of
+the app failing to build.
+
+Route order
+-----------
+The saved-searches routes are declared *before* ``/jobs/{job_id}``:
+FastAPI matches the routes in declaration order, and ``/jobs/
+saved-searches`` would otherwise be read as a job id.
 """
 
 from __future__ import annotations
@@ -29,6 +41,7 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 
 from application.rate_limit import enforce_rate_limit
 from application.services.cv_text_store import CvTextStore
+from application.services.job_alert_service import JobAlertService
 from application.services.job_match_service import JobMatchService
 from application.services.job_search_service import (
     SORT_MATCH,
@@ -36,6 +49,7 @@ from application.services.job_search_service import (
     JobSearchResult,
     JobSearchService,
 )
+from application.services.saved_search_store import SavedSearchStore
 from domain.job_language import detect_posting_language
 from domain.job_match import (
     CvNotFoundError,
@@ -46,6 +60,13 @@ from domain.job_match import (
 from domain.job_modality import detect_modality
 from domain.job_posting import JobPosting, JobSearchError, JobSearchThrottled
 from domain.job_prescore import Prescore
+from domain.job_saved_search import (
+    JobAlertsDisabled,
+    NewPosting,
+    PollFloorNotElapsed,
+    SavedSearch,
+    SavedSearchNotFound,
+)
 from language import detect_language
 from ports.resume_parser import ResumeParser
 from ports.resume_storage import ResumeStorage
@@ -58,6 +79,13 @@ from schemas.job_models import (
     JobSearchMeta,
     JobSearchRequest,
     JobSearchResponse,
+    NewPostingOut,
+    SavedSearchCreateRequest,
+    SavedSearchDeleteResponse,
+    SavedSearchListResponse,
+    SavedSearchNewResponse,
+    SavedSearchOut,
+    SavedSearchPollResponse,
 )
 
 
@@ -129,6 +157,44 @@ def _remove_upload(path: str) -> None:
         pass
 
 
+def _to_saved_search_out(saved: SavedSearch, new_count: int = 0) -> SavedSearchOut:
+    return SavedSearchOut(
+        id=saved.id,
+        name=saved.name,
+        keywords=saved.keywords,
+        location=saved.location,
+        freshness_seconds=saved.freshness_seconds,
+        language=saved.language,
+        modality=saved.modality,
+        cv_id=saved.cv_id,
+        created_at=saved.created_at,
+        last_polled_at=saved.last_polled_at,
+        alerts_enabled=saved.alerts_enabled,
+        new_count=new_count,
+    )
+
+
+def _to_new_posting_out(posting: NewPosting) -> NewPostingOut:
+    return NewPostingOut(
+        id=posting.id,
+        title=posting.title,
+        company=posting.company,
+        location=posting.location,
+        age_text=posting.age_text,
+        url=posting.url,
+    )
+
+
+def _new_count(alert_service: JobAlertService | None, saved_search_id: str) -> int:
+    """How many postings the last poll of the saved search found."""
+    if alert_service is None:
+        return 0
+    try:
+        return alert_service.new_count(saved_search_id)
+    except SavedSearchNotFound:
+        return 0
+
+
 def build_jobs_router(
     service: JobSearchService,
     *,
@@ -136,13 +202,16 @@ def build_jobs_router(
     match_service: JobMatchService | None = None,
     storage: ResumeStorage | None = None,
     parser: ResumeParser | None = None,
+    saved_search_store: SavedSearchStore | None = None,
+    alert_service: JobAlertService | None = None,
 ) -> APIRouter:
     """Build the jobs router with the search service injected.
 
-    The CV store, the match service, the storage and the parser are
-    optional: a router built without them keeps answering the search and
-    detail endpoints, and the endpoints that need a missing dependency
-    answer ``503`` with a clear "not configured" detail.
+    The CV store, the match service, the storage, the parser, the saved
+    search store and the alerts service are optional: a router built
+    without them keeps answering the search and detail endpoints, and
+    the endpoints that need a missing dependency answer ``503`` with a
+    clear "not configured" detail.
     """
 
     router = APIRouter(prefix="/api", tags=["jobs"])
@@ -198,6 +267,125 @@ def build_jobs_router(
         except (JobSearchThrottled, JobSearchError) as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         return _to_response(result)
+
+    # -- The saved searches and their alerts -------------------------------
+    #
+    # Declared before ``/jobs/{job_id}`` on purpose: FastAPI matches the
+    # routes in declaration order and ``/jobs/saved-searches`` would
+    # otherwise be read as a job id.
+
+    @router.get("/jobs/saved-searches", response_model=SavedSearchListResponse)
+    async def list_saved_searches(request: Request):
+        await enforce_rate_limit(request, scope="jobs-saved-list")
+        if saved_search_store is None:
+            raise HTTPException(
+                status_code=503,
+                detail="The saved searches are not configured on this server.",
+            )
+
+        saved_searches = saved_search_store.list()
+        return SavedSearchListResponse(
+            saved_searches=[
+                _to_saved_search_out(saved, _new_count(alert_service, saved.id))
+                for saved in saved_searches
+            ]
+        )
+
+    @router.post("/jobs/saved-searches", response_model=SavedSearchOut)
+    async def create_saved_search(request: Request, payload: SavedSearchCreateRequest):
+        await enforce_rate_limit(request, scope="jobs-saved-create")
+        if saved_search_store is None:
+            raise HTTPException(
+                status_code=503,
+                detail="The saved searches are not configured on this server.",
+            )
+
+        saved = saved_search_store.create(
+            name=payload.name,
+            keywords=payload.keywords,
+            location=payload.location,
+            freshness_seconds=payload.freshness_seconds,
+            language=payload.language,
+            modality=payload.modality,
+            cv_id=payload.cv_id,
+            alerts_enabled=payload.alerts_enabled,
+        )
+        return _to_saved_search_out(saved)
+
+    @router.delete(
+        "/jobs/saved-searches/{saved_search_id}", response_model=SavedSearchDeleteResponse
+    )
+    async def delete_saved_search(request: Request, saved_search_id: str):
+        await enforce_rate_limit(request, scope="jobs-saved-delete")
+        if saved_search_store is None:
+            raise HTTPException(
+                status_code=503,
+                detail="The saved searches are not configured on this server.",
+            )
+
+        if not saved_search_store.delete(saved_search_id):
+            raise HTTPException(
+                status_code=404,
+                detail=f"Saved search {saved_search_id!r} was not found.",
+            )
+        return SavedSearchDeleteResponse(saved_search_id=saved_search_id, deleted=True)
+
+    @router.post(
+        "/jobs/saved-searches/{saved_search_id}/poll", response_model=SavedSearchPollResponse
+    )
+    async def poll_saved_search(request: Request, saved_search_id: str):
+        await enforce_rate_limit(request, scope="jobs-saved-poll")
+        if alert_service is None:
+            raise HTTPException(
+                status_code=503,
+                detail="The new-vacancy alerts are not configured on this server.",
+            )
+
+        try:
+            # The providers do blocking HTTP; keep the event loop free.
+            result = await asyncio.to_thread(alert_service.poll, saved_search_id)
+        except PollFloorNotElapsed as exc:
+            # The floor is a hard limit: the poll did not run and the
+            # detail says when it may run again.
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
+        except JobAlertsDisabled as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except SavedSearchNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (JobSearchThrottled, JobSearchError) as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+        return SavedSearchPollResponse(
+            saved_search_id=result.saved_search_id,
+            new_postings=[_to_new_posting_out(posting) for posting in result.new_postings],
+            count=result.count,
+            polled=result.polled,
+            next_poll_at=result.next_poll_at,
+        )
+
+    @router.get(
+        "/jobs/saved-searches/{saved_search_id}/new", response_model=SavedSearchNewResponse
+    )
+    async def saved_search_new_postings(request: Request, saved_search_id: str):
+        await enforce_rate_limit(request, scope="jobs-saved-new")
+        if alert_service is None:
+            raise HTTPException(
+                status_code=503,
+                detail="The new-vacancy alerts are not configured on this server.",
+            )
+
+        try:
+            # Reading the new postings is not a poll: the provider is
+            # not asked again.
+            postings = await asyncio.to_thread(alert_service.list_new, saved_search_id)
+        except SavedSearchNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        return SavedSearchNewResponse(
+            saved_search_id=saved_search_id,
+            new_postings=[_to_new_posting_out(posting) for posting in postings],
+            count=len(postings),
+        )
 
     @router.get("/jobs/{job_id}", response_model=JobPostingOut)
     async def get_job(request: Request, job_id: str):

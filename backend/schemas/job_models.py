@@ -114,6 +114,99 @@ class JobMatchOut(BaseModel):
     recommendation: str
 
 
+class SavedSearchCreateRequest(BaseModel):
+    """Body of ``POST /api/jobs/saved-searches``."""
+
+    name: str = Field(description="Name the user gave to the saved search")
+    keywords: str = Field(description="Role or skills to search for")
+    location: Optional[str] = Field(default=None, description="City, region or country")
+    freshness_seconds: Optional[int] = Field(
+        default=None, gt=0, description="Only postings published within this window"
+    )
+    language: LanguageFilter = Field(default="any", description="Posting language filter")
+    modality: ModalityFilter = Field(default="any", description="Work modality filter")
+    cv_id: Optional[str] = Field(
+        default=None, description="CV the search was saved with (from POST /api/jobs/cv)"
+    )
+    alerts_enabled: bool = Field(
+        default=True, description="Whether the new-vacancy alerts poll this search"
+    )
+
+    @field_validator("name")
+    @classmethod
+    def _reject_blank_name(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("name must not be blank")
+        return stripped
+
+    @field_validator("keywords")
+    @classmethod
+    def _reject_blank_keywords(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("keywords must not be blank")
+        return stripped
+
+
+class SavedSearchOut(BaseModel):
+    """One saved search, as the API exposes it."""
+
+    id: str
+    name: str
+    keywords: str
+    location: Optional[str] = None
+    freshness_seconds: Optional[int] = None
+    language: str
+    modality: str
+    cv_id: Optional[str] = None
+    created_at: Optional[datetime] = None
+    last_polled_at: Optional[datetime] = None
+    alerts_enabled: bool
+    new_count: int = Field(
+        default=0, description="Postings the last poll found that were not seen before"
+    )
+
+
+class SavedSearchListResponse(BaseModel):
+    """Answer of ``GET /api/jobs/saved-searches``."""
+
+    saved_searches: list[SavedSearchOut] = Field(default_factory=list)
+
+
+class SavedSearchDeleteResponse(BaseModel):
+    """Answer of ``DELETE /api/jobs/saved-searches/{id}``."""
+
+    saved_search_id: str
+    deleted: bool
+
+
+class NewPostingOut(BaseModel):
+    """A posting the alert found, in the reduced shape the alert exposes."""
+
+    id: str
+    title: str
+    company: str
+    location: str
+    age_text: Optional[str] = None
+    url: str
+
+
+class SavedSearchNewResponse(BaseModel):
+    """Answer of ``GET /api/jobs/saved-searches/{id}/new``."""
+
+    saved_search_id: str
+    new_postings: list[NewPostingOut] = Field(default_factory=list)
+    count: int = 0
+
+
+class SavedSearchPollResponse(SavedSearchNewResponse):
+    """Answer of ``POST /api/jobs/saved-searches/{id}/poll``."""
+
+    polled: bool = True
+    next_poll_at: Optional[datetime] = None
+
+
 __all__ = [
     "CvUploadResponse",
     "JobMatchOut",
@@ -125,5 +218,12 @@ __all__ = [
     "JobSearchResponse",
     "LanguageFilter",
     "ModalityFilter",
+    "NewPostingOut",
+    "SavedSearchCreateRequest",
+    "SavedSearchDeleteResponse",
+    "SavedSearchListResponse",
+    "SavedSearchNewResponse",
+    "SavedSearchOut",
+    "SavedSearchPollResponse",
     "SortOrder",
 ]
