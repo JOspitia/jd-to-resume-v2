@@ -82,6 +82,8 @@ class JobSearchService:
         self._now = now
         # key -> (stored_at, provider_name, raw postings)
         self._cache: dict[_CacheKey, tuple[float, str, list[JobPosting]]] = {}
+        # job_id -> (stored_at, posting)
+        self._detail_cache: dict[str, tuple[float, JobPosting]] = {}
 
     # -- public API ---------------------------------------------------------
 
@@ -169,7 +171,18 @@ class JobSearchService:
         raise JobSearchError("No job search provider is configured.")
 
     def get_detail(self, job_id: str) -> JobPosting | None:
-        """Return the full posting from the first provider that has it."""
+        """Return the full posting from the first provider that has it.
+
+        The detail is cached: the deep match fetches it for the posting
+        the user picked, and the provider throttles hard, so asking for
+        the match twice must not cost two requests. An expired entry is
+        still served when every provider refuses.
+        """
+        entry = self._detail_cache.get(job_id)
+        timestamp = self._clock()
+        if entry is not None and (timestamp - entry[0]) < self._cache_ttl_seconds:
+            return entry[1]
+
         last_error: JobSearchError | None = None
         for provider in self._providers:
             try:
@@ -178,7 +191,11 @@ class JobSearchService:
                 last_error = exc
                 continue
             if detail is not None:
+                self._detail_cache[job_id] = (timestamp, detail)
                 return detail
+
+        if entry is not None:
+            return entry[1]
         if last_error is not None:
             raise last_error
         return None

@@ -407,3 +407,57 @@ def test_prescores_do_not_bust_the_provider_cache() -> None:
 def test_unknown_sort_is_rejected() -> None:
     with pytest.raises(ValueError, match="sort"):
         _service([FakeProvider([_posting("1")])]).search("dev", cv_text=CV_TEXT, sort="relevance")
+
+
+# ---------------------------------------------------------------------------
+# Detail cache — the deep match fetches the detail of a posting, and the
+# provider throttles hard, so the same posting must not cost a new
+# request every time the user asks for its match.
+# ---------------------------------------------------------------------------
+
+
+def test_detail_is_cached_after_the_first_fetch() -> None:
+    provider = FakeProvider([_posting("1")])
+    service = _service([provider])
+
+    first = service.get_detail("1")
+    second = service.get_detail("1")
+
+    assert first is not None
+    assert second == first
+    assert provider.detail_ids == ["1"]
+
+
+def test_detail_cache_expires_after_the_ttl() -> None:
+    provider = FakeProvider([_posting("1")])
+    clock = FakeClock()
+    service = _service([provider], clock=clock, ttl=60.0)
+
+    service.get_detail("1")
+    clock.advance(61.0)
+    service.get_detail("1")
+
+    assert provider.detail_ids == ["1", "1"]
+
+
+def test_detail_cache_serves_a_stale_entry_while_the_provider_throttles() -> None:
+    provider = FakeProvider([_posting("1")])
+    clock = FakeClock()
+    service = _service([provider], clock=clock, ttl=60.0)
+    service.get_detail("1")
+
+    provider.error = JobSearchThrottled("429")
+    clock.advance(3600.0)
+    detail = service.get_detail("1")
+
+    assert detail is not None
+    assert detail.id == "1"
+
+
+def test_detail_cache_does_not_cache_a_missing_posting() -> None:
+    provider = FakeProvider([])
+    service = _service([provider])
+
+    assert service.get_detail("404") is None
+    assert service.get_detail("404") is None
+    assert provider.detail_ids == ["404", "404"]
