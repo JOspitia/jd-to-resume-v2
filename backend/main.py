@@ -199,6 +199,23 @@ _cover_letter_service = CoverLetterService(
 )
 app.include_router(build_cover_letter_router(_cover_letter_service))
 
+# /api/jobs/search + /api/jobs/{job_id}: vacancy search. DI of the search
+# service, which owns the provider chain, the result cache and the
+# deterministic filters. The cache TTL is configurable because the guest
+# provider is throttled per IP.
+from adapters.jobs.factory import build_job_search_providers
+from application.services.job_search_service import JobSearchService
+from routes.jobs_router import build_jobs_router
+
+try:
+    _jobs_cache_ttl = float(os.getenv("JOBS_CACHE_TTL_SECONDS", "300"))
+except ValueError:
+    _jobs_cache_ttl = 300.0
+_job_search_service = JobSearchService(
+    build_job_search_providers(), cache_ttl_seconds=_jobs_cache_ttl
+)
+app.include_router(build_jobs_router(_job_search_service))
+
 
 @app.get("/")
 def read_root():

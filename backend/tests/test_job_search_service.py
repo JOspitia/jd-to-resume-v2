@@ -1,0 +1,337 @@
+"""
+Tests for :class:`application.services.job_search_service.JobSearchService`.
+
+Providers are fakes: the service is responsible for caching, ordering,
+filtering and falling back, and none of that needs the network.
+"""
+
+from __future__ import annotations
+
+import sys
+from datetime import datetime, timedelta
+
+import pytest
+
+sys.path.insert(0, ".")
+
+from application.services.job_search_service import JobSearchService
+from domain.job_posting import JobPosting, JobQuery, JobSearchError, JobSearchThrottled
+
+NOW = datetime(2026, 12, 4, 12, 0, 0)
+
+
+def _posting(
+    job_id: str,
+    *,
+    title: str = "Senior Python Developer",
+    location: str = "Cali, Valle del Cauca",
+    minutes_ago: int | None = 60,
+    description: str | None = None,
+) -> JobPosting:
+    return JobPosting(
+        id=job_id,
+        title=title,
+        company="Acme",
+        location=location,
+        url=f"https://example.test/{job_id}",
+        source="fake",
+        age_text=None if minutes_ago is None else f"Hace {minutes_ago} minutos",
+        posted_at=None if minutes_ago is None else NOW - timedelta(minutes=minutes_ago),
+        description=description,
+    )
+
+
+class FakeProvider:
+    provider_name = "fake"
+
+    def __init__(self, postings=None, error: Exception | None = None, name: str = "fake") -> None:
+        self.postings = postings or []
+        self.error = error
+        self.provider_name = name
+        self.queries: list[JobQuery] = []
+        self.detail_ids: list[str] = []
+
+    def search(self, query: JobQuery) -> list[JobPosting]:
+        self.queries.append(query)
+        if self.error is not None:
+            raise self.error
+        return list(self.postings)
+
+    def get_detail(self, job_id: str) -> JobPosting | None:
+        self.detail_ids.append(job_id)
+        if self.error is not None:
+            raise self.error
+        for posting in self.postings:
+            if posting.id == job_id:
+                return posting
+        return None
+
+
+class FakeClock:
+    def __init__(self, value: float = 1000.0) -> None:
+        self.value = value
+
+    def __call__(self) -> float:
+        return self.value
+
+    def advance(self, seconds: float) -> None:
+        self.value += seconds
+
+
+def _service(providers, clock: FakeClock | None = None, ttl: float = 300.0) -> JobSearchService:
+    return JobSearchService(
+        providers,
+        cache_ttl_seconds=ttl,
+        clock=clock or FakeClock(),
+        now=lambda: NOW,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Ordering.
+# ---------------------------------------------------------------------------
+
+
+def test_results_are_sorted_newest_first() -> None:
+    provider = FakeProvider([_posting("old", minutes_ago=600), _posting("new", minutes_ago=5)])
+    result = _service([provider]).search("dev")
+
+    assert [p.id for p in result.postings] == ["new", "old"]
+
+
+def test_postings_without_a_date_sort_last() -> None:
+    provider = FakeProvider([_posting("unknown", minutes_ago=None), _posting("known", minutes_ago=5)])
+    result = _service([provider]).search("dev")
+
+    assert [p.id for p in result.postings] == ["known", "unknown"]
+
+
+def test_result_reports_source_and_flags() -> None:
+    provider = FakeProvider([_posting("1")], name="linkedin_guest")
+    result = _service([provider]).search("dev")
+
+    assert result.source == "linkedin_guest"
+    assert result.cached is False
+    assert result.stale is False
+
+
+def test_query_is_forwarded_to_the_provider() -> None:
+    provider = FakeProvider([])
+    _service([provider]).search("dev", location="Cali", freshness_seconds=3600, start=20)
+
+    assert provider.queries == [JobQuery(keywords="dev", location="Cali", freshness_seconds=3600, start=20)]
+
+
+def test_empty_keywords_are_rejected() -> None:
+    with pytest.raises(ValueError):
+        _service([FakeProvider()]).search("   ")
+
+
+def test_no_providers_configured_is_an_error() -> None:
+    with pytest.raises(JobSearchError):
+        _service([]).search("dev")
+
+
+# ---------------------------------------------------------------------------
+# Cache.
+# ---------------------------------------------------------------------------
+
+
+def test_second_identical_search_is_served_from_cache() -> None:
+    provider = FakeProvider([_posting("1")])
+    service = _service([provider])
+
+    first = service.search("dev")
+    second = service.search("dev")
+
+    assert len(provider.queries) == 1
+    assert first.cached is False
+    assert second.cached is True
+    assert second.postings == first.postings
+
+
+def test_cache_expires_after_the_ttl() -> None:
+    provider = FakeProvider([_posting("1")])
+    clock = FakeClock()
+    service = _service([provider], clock=clock, ttl=60.0)
+
+    service.search("dev")
+    clock.advance(61.0)
+    result = service.search("dev")
+
+    assert len(provider.queries) == 2
+    assert result.cached is False
+
+
+def test_different_queries_do_not_share_a_cache_entry() -> None:
+    provider = FakeProvider([_posting("1")])
+    service = _service([provider])
+
+    service.search("dev", location="Cali")
+    service.search("dev", location="Bogotá")
+
+    assert len(provider.queries) == 2
+
+
+def test_filters_do_not_bust_the_cache() -> None:
+    provider = FakeProvider([_posting("1", title="Desarrollador Backend")])
+    service = _service([provider])
+
+    service.search("dev", language="es")
+    service.search("dev", language="en")
+
+    assert len(provider.queries) == 1
+
+
+# ---------------------------------------------------------------------------
+# Filters.
+# ---------------------------------------------------------------------------
+
+
+def test_language_filter_keeps_only_matching_postings() -> None:
+    provider = FakeProvider(
+        [
+            _posting("es", title="Desarrollador Backend"),
+            _posting("en", title="Senior Python Developer"),
+            _posting("unknown", title="FullStack"),
+        ]
+    )
+    result = _service([provider]).search("dev", language="es")
+
+    assert [p.id for p in result.postings] == ["es"]
+
+
+def test_language_filter_any_keeps_everything() -> None:
+    provider = FakeProvider([_posting("es", title="Desarrollador"), _posting("en", title="Developer")])
+    result = _service([provider]).search("dev", language="any")
+
+    assert len(result.postings) == 2
+
+
+def test_modality_filter_keeps_only_matching_postings() -> None:
+    provider = FakeProvider(
+        [
+            _posting("remote", title="Backend Developer - Remote Work"),
+            _posting("onsite", title="Desarrollador", description="Trabajo presencial en sede."),
+            _posting("unknown", title="Desarrollador"),
+        ]
+    )
+    result = _service([provider]).search("dev", modality="remote")
+
+    assert [p.id for p in result.postings] == ["remote"]
+
+
+def test_modality_filter_drops_postings_with_unknown_modality() -> None:
+    provider = FakeProvider([_posting("unknown", title="Desarrollador")])
+    result = _service([provider]).search("dev", modality="onsite")
+
+    assert result.postings == []
+
+
+def test_freshness_filter_drops_older_postings() -> None:
+    provider = FakeProvider([_posting("recent", minutes_ago=10), _posting("old", minutes_ago=600)])
+    result = _service([provider]).search("dev", freshness_seconds=3600)
+
+    assert [p.id for p in result.postings] == ["recent"]
+
+
+def test_freshness_filter_keeps_postings_without_a_date() -> None:
+    """An unknown date is not an old date: hiding it would silently drop
+    results the provider already matched."""
+    provider = FakeProvider([_posting("unknown", minutes_ago=None)])
+    result = _service([provider]).search("dev", freshness_seconds=3600)
+
+    assert [p.id for p in result.postings] == ["unknown"]
+
+
+# ---------------------------------------------------------------------------
+# Provider failures.
+# ---------------------------------------------------------------------------
+
+
+def test_throttled_provider_falls_back_to_the_next_one() -> None:
+    failing = FakeProvider(error=JobSearchThrottled("429"), name="linkedin_guest")
+    fallback = FakeProvider([_posting("1")], name="aggregator")
+    result = _service([failing, fallback]).search("dev")
+
+    assert result.source == "aggregator"
+    assert [p.id for p in result.postings] == ["1"]
+    assert failing.queries and fallback.queries
+
+
+def test_failing_provider_falls_back_to_the_next_one() -> None:
+    failing = FakeProvider(error=JobSearchError("boom"), name="linkedin_guest")
+    fallback = FakeProvider([_posting("1")], name="aggregator")
+    result = _service([failing, fallback]).search("dev")
+
+    assert result.source == "aggregator"
+
+
+def test_throttled_without_cache_and_without_fallback_raises() -> None:
+    provider = FakeProvider(error=JobSearchThrottled("429"))
+    with pytest.raises(JobSearchThrottled):
+        _service([provider]).search("dev")
+
+
+def test_all_providers_failing_raises_the_last_error() -> None:
+    first = FakeProvider(error=JobSearchError("first"), name="a")
+    second = FakeProvider(error=JobSearchThrottled("second"), name="b")
+    with pytest.raises(JobSearchThrottled):
+        _service([first, second]).search("dev")
+
+
+def test_throttled_with_an_expired_cache_entry_serves_it_as_stale() -> None:
+    provider = FakeProvider([_posting("1")])
+    clock = FakeClock()
+    service = _service([provider], clock=clock, ttl=60.0)
+    service.search("dev")
+
+    provider.error = JobSearchThrottled("429")
+    clock.advance(3600.0)
+    result = service.search("dev")
+
+    assert result.stale is True
+    assert result.cached is True
+    assert [p.id for p in result.postings] == ["1"]
+    assert len(provider.queries) == 2
+
+
+def test_stale_fallback_is_not_used_when_no_entry_exists() -> None:
+    provider = FakeProvider(error=JobSearchThrottled("429"))
+    with pytest.raises(JobSearchThrottled):
+        _service([provider]).search("dev")
+
+
+# ---------------------------------------------------------------------------
+# Detail.
+# ---------------------------------------------------------------------------
+
+
+def test_get_detail_delegates_to_the_first_provider_that_has_it() -> None:
+    empty = FakeProvider([], name="a")
+    holder = FakeProvider([_posting("1")], name="b")
+    detail = _service([empty, holder]).get_detail("1")
+
+    assert detail is not None
+    assert detail.id == "1"
+    assert empty.detail_ids == ["1"]
+    assert holder.detail_ids == ["1"]
+
+
+def test_get_detail_returns_none_when_no_provider_has_it() -> None:
+    assert _service([FakeProvider([])]).get_detail("404") is None
+
+
+def test_get_detail_skips_a_throttled_provider() -> None:
+    failing = FakeProvider(error=JobSearchThrottled("429"), name="a")
+    holder = FakeProvider([_posting("1")], name="b")
+    detail = _service([failing, holder]).get_detail("1")
+
+    assert detail is not None
+    assert detail.id == "1"
+
+
+def test_get_detail_raises_when_every_provider_fails() -> None:
+    provider = FakeProvider(error=JobSearchThrottled("429"))
+    with pytest.raises(JobSearchThrottled):
+        _service([provider]).get_detail("1")
