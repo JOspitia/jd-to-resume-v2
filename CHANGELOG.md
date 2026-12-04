@@ -4,6 +4,75 @@ Registro cronológico de cambios por sesión. Cada sesión documenta su
 alcance (qué problemas atacó, qué archivos tocó, qué decisiones se
 tomaron) y un trail de commits para auditoría.
 
+## 2026-12-04 — Sesión "Segunda fuente de vacantes y presupuesto acotado"
+
+**Tipo:** feature + fix.
+
+**Contexto.** Con una sola fuente, la pestaña **Vacantes** se caía: el
+endpoints público de LinkedIn limita por IP y, medido en vivo desde esta
+máquina, ya contestaba **HTTP 429 en 0.33 s**. Encima, el backoff que se
+había agregado (5 s → 15 s → 45 s con 20 s de timeout por intento) daba
+un peor caso de ~66 s **en un solo proveedor**, más allá del timeout del
+navegador (60 s): el usuario veía "No pudimos conectarnos con el
+servidor... timeout" en vez de la causa real. Y el backoff estorbaba la
+degradación que ya existía: el servicio sabe caerse al siguiente
+proveedor y a la cache, pero no puede hacerlo si el proveedor se queda
+dormido 66 s adentro.
+
+**Lo que se cambió:**
+
+1. **Segunda fuente: Computrabajo Colombia**
+   (`backend/adapters/jobs/computrabajo_provider.py`). Se verificó que su
+   `robots.txt` **no bloquea las rutas de listado** (solo las variantes
+   filtradas y ordenadas), así que el listado es accesible. Trae vacantes
+   reales de Cali y el Valle del Cauca con empresa, ubicación, salario,
+   jornada, requisitos y antigüedad. La cadena por defecto ahora es
+   `linkedin_guest,computrabajo` y gana el primero que responde.
+   (elempleo, en cambio, bloquea todo con `Disallow: /`.)
+2. **Presupuesto acotado y failover rápido**: 15 s de timeout por request,
+   un reintento de 2 s y **20 s como máximo por proveedor**. El
+   proveedor falla rápido y el servicio pasa a la siguiente fuente sin
+   esperas largas.
+3. **La fecha exacta**: `posted_at` sale del atributo `<time datetime>`
+   (el día exacto que publica el portal) y el texto relativo queda solo
+   para mostrarlo.
+4. **Buckets de frescura**: las ventanas son 24 h / 3 d / 7 d / 30 d —los
+   que los portales publican— y una ventana pedida se redondea **hacia
+   arriba** al bucket que la cubre, tanto en el pedido como en el filtro
+   local. "Últimas 24 horas" ya no descarta las vacantes del mismo día.
+5. **Pre-score ponderado** al estilo de los matchers ATS deterministas:
+   `keyword_match` 0.40, `skills_coverage` 0.20, `title_match` 0.15 y
+   `criteria_match` 0.25. Un componente que no se puede puntuar
+   contributes `None` y **su peso se redistribuye**: nunca cuenta como
+   cero en silencio.
+6. **Modalidad colombiana**: "Presencial y remoto" es **híbrido**, no
+   "desconocido". Un par excluyente ("remoto o presencial") sigue
+   siendo `unknown`.
+7. **El parser entiende "Ayer"**, que es como los portales colombianos
+   dicen "hace un día": antes esa vacante quedaba sin fecha.
+8. **La acción no se esconde detrás de un fallo**: si el detalle de una
+   vacante no se puede cargar (el proveedor limitó), el panel muestra lo
+   que el listado ya sabía y **mantiene "Recrear CV por oferta"**.
+
+**Verificación:**
+
+- Suite completa del backend: `backend/venv/Scripts/python.exe -m pytest`
+  desde la raíz del repo → **868 passed in 42.56s**.
+- Frontend: `npm run build` → limpio; `npm run lint` → los mismos 8
+  problemas pre-existentes de `main`, ninguno nuevo.
+- Smoke test en vivo contra el backend real:
+  * Cadena por defecto (LinkedIn): **3.09 s**, 10 vacantes, con
+    pre-score (Senior Python Developer 90, Full-Stack Django+React 55,
+    "Hace 2 días").
+  * Solo Computrabajo: **0.75 s**, 20 vacantes de Cali con empresa y
+    antigüedad real ("Hace 10 horas", "Ayer", "Hace 7 días"); el detalle
+    resolvió en 0.46 s con descripción y criterios (salario, tipo de
+    contrato, jornada, requisitos, palabras clave).
+  * Con un 429 en el primer proveedor, la cadena pasó a la segunda
+    fuente en 0.56 s.
+
+---
+
 ## 2026-12-04 — Sesión "Buscar y analizar vacantes"
 
 **Tipo:** feature.

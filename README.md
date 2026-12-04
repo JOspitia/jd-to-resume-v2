@@ -304,7 +304,7 @@ No hace login en ninguna plataforma y no necesita API key.
 |---|---|---|
 | **Cargo** | texto libre | Se envía como `keywords` a la búsqueda. |
 | **Ubicación** | texto libre | Ciudad, región o país. |
-| **Frescura** | Cualquier fecha · Última hora · Últimas 24 horas · Última semana | Ventana en segundos (`freshness_seconds`). |
+| **Frescura** | Cualquier fecha · Últimas 24 horas · Últimos 3 días · Última semana · Último mes | Ventana en segundos (`freshness_seconds`), redondeada hacia arriba al bucket que el portal publica. |
 | **Idioma** | Cualquier idioma · Español · Inglés | Filtra por el idioma detectado de la vacante. |
 | **Modalidad** | Cualquier modalidad · Remoto · Presencial · Híbrido | Filtra por la modalidad detectada (título, ubicación, descripción y criterios). |
 | **Orden** | Más recientes primero · Mayor match primero | `sort=recent` o `sort=match`. |
@@ -348,14 +348,20 @@ Si se consulta antes de que pase el piso, la API responde **HTTP 429** diciendo 
 | Variable | Default | Qué hace |
 |---|---|---|
 | `JOB_SEARCH_ENABLED` | `1` | `0` apaga la búsqueda de vacantes: no se registra ningún proveedor y la búsqueda responde **503** con la causa real. |
-| `JOB_SEARCH_PROVIDERS` | `linkedin_guest` | Cadena de proveedores separados por comas, en orden de consulta. Los nombres desconocidos se ignoran, así que un typo no tumba el endpoint. |
+| `JOB_SEARCH_PROVIDERS` | `linkedin_guest,computrabajo` | Cadena de proveedores separados por comas, en orden de consulta: el primero que responde gana. Los nombres desconocidos se ignoran, así que un typo no tumba el endpoint. |
 | `JOBS_CACHE_TTL_SECONDS` | `300` | TTL de la caché de resultados y de detalles, en segundos. |
 | `JOB_ALERTS_ENABLED` | `1` | `0` apaga el polling de las alertas de vacantes nuevas. |
 | `JOB_ALERT_POLL_INTERVAL_SECONDS` | `3600` | Piso del polling: segundos mínimos entre dos consultas de la misma búsqueda guardada. |
 
 ### De dónde salen los datos (y qué límites tienen)
 
-Las vacantes vienen de los **endpoints públicos de LinkedIn** (`/jobs-guest/...`), los mismos que usa el sitio sin iniciar sesión. **No son una API oficial**: no hay contrato, no hay soporte y LinkedIn los bloquea en su `robots.txt` y prohíbe el acceso automatizado en su User Agreement. Conviene decirlo claro: el uso es por cuenta y riesgo de quien lo despliega, y el feature está pensado para uso personal y de bajo volumen.
+Hay **dos fuentes**, y el orden importa: la primera que responde gana.
+
+**1. LinkedIn, por sus endpoints públicos** (`/jobs-guest/...`), los mismos que usa el sitio sin iniciar sesión. **No son una API oficial**: no hay contrato, no hay soporte y LinkedIn los bloquea en su `robots.txt` y prohíbe el acceso automatizado en su User Agreement. Conviene decirlo claro: el uso es por cuenta y riesgo de quien lo despliega, y el feature está pensado para uso personal y de bajo volumen. Además **limita por IP**: con unas pocas requests seguidas ya responde 429.
+
+**2. Computrabajo Colombia** (`co.computrabajo.com`), que es la fuente local de verdad: vacantes de Cali y el Valle del Cauca con empresa, ubicación, salario, jornada, requisitos y antigüedad. Su `robots.txt` **no bloquea las rutas de listado** (solo las variantes filtradas y ordenadas), así que el listado es accesible.
+
+**El presupuesto de cada proveedor es corto y explícito**: 15 s de timeout por request, un reintento de 2 s y 20 s por proveedor como máximo. No hay esperas largas: cuando una fuente limita, el backend **pasa a la siguiente de inmediato** y, si todas fallan, sirve la entrada vencida de la caché marcada con `meta.stale`. Un 429 nunca se convierte en una lista vacía, porque una lista vacía se leería como "no hay vacantes" y eso no sería cierto.
 
 Lo que sí hace el feature para no portarse mal:
 
@@ -364,7 +370,9 @@ Lo que sí hace el feature para no portarse mal:
 - **Piso de polling**: una búsqueda guardada se consulta como máximo una vez por hora.
 - **Se puede apagar**: `JOB_SEARCH_ENABLED=0` desactiva la búsqueda sin tocar código.
 
-Cuando el proveedor rechaza (429) el backend **no** devuelve una lista vacía: responde **503** con la causa real, o sirve la entrada vencida de la caché marcada con `meta.stale` para que la UI lo diga. Una lista vacía se leería como "no hay vacantes", y eso no sería cierto.
+### La frescura se mide en los buckets que los portales publican
+
+Un portal no publica "publicada hace 47 minutos": publica una **fecha** y una antigüedad gruesa. Por eso las ventanas del buscador son **24 horas, 3 días, 7 días y 30 días**, y una ventana pedida se **redondea hacia arriba** al bucket más pequeño que la cubre, tanto en el pedido al portal como en el filtro local. Así "últimas 24 horas" significa lo mismo en los dos lados, y una vacante publicada hoy no se descarta por un corte de horas.
 
 ---
 
@@ -850,7 +858,7 @@ Crea `backend/.env` con lo que necesites. El sistema funciona con sólo Gemini; 
 | `LINKEDIN_EMAIL` | No | Si existe, se intenta Playwright autenticado. |
 | `LINKEDIN_PASSWORD` | No | Credencial para `LINKEDIN_EMAIL`. |
 | `JOB_SEARCH_ENABLED` | No | `1` (default) \| `0` apaga la búsqueda de vacantes: no se registra ningún proveedor y la búsqueda responde **503**. |
-| `JOB_SEARCH_PROVIDERS` | No | Cadena de proveedores de vacantes, en orden de consulta: `linkedin_guest` (default). Los nombres desconocidos se ignoran. |
+| `JOB_SEARCH_PROVIDERS` | No | Cadena de proveedores de vacantes, en orden de consulta: `linkedin_guest,computrabajo` (default). Los nombres desconocidos se ignoran. |
 | `JOBS_CACHE_TTL_SECONDS` | No | TTL de la caché de resultados y de detalles de vacantes, en segundos. Default `300`. |
 | `JOB_ALERTS_ENABLED` | No | `1` (default) \| `0` apaga el polling de las alertas de vacantes nuevas. |
 | `JOB_ALERT_POLL_INTERVAL_SECONDS` | No | Piso del polling: segundos mínimos entre dos consultas de la misma búsqueda guardada. Default `3600` (una hora). |
