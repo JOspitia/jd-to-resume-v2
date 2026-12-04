@@ -23,6 +23,7 @@ from application.services.generation_service import GenerationService
 from application.paths import PHOTOS_DIR
 from application.rate_limit import enforce_rate_limit
 from design_palettes import PALETTE_IDS, is_valid_palette_id
+from domain.audit_prompts import parse_match_context
 from photo_helpers import persist_uploaded_photo
 from ports.resume_storage import ResumeStorage
 
@@ -70,6 +71,7 @@ def build_generate_router(
         accent: Optional[str] = Form("none"),
         translate_only: Optional[bool] = Form(False),
         photo: Optional[UploadFile] = File(None),
+        match_context: Optional[str] = Form(None),
     ):
         from fastapi import HTTPException
 
@@ -115,6 +117,14 @@ def build_generate_router(
                 photo_path=photo_path,
                 accent=accent or "none",
                 translate_only=translate_only or False,
+                # The name of the uploaded CV: the generated PDF keeps it
+                # in the preview and in the download (the file on disk
+                # keeps its own ``tailored_resume_<timestamp>.pdf``).
+                original_filename=file.filename,
+                # The deep match of the vacancy (score, gaps, strengths),
+                # when the CV was generated for one: the auto re-audit
+                # then checks whether the rendered CV closed the gaps.
+                match_context=parse_match_context(match_context),
             ),
             media_type="text/event-stream",
         )

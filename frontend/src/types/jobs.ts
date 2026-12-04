@@ -171,6 +171,54 @@ export type JobMatch = {
 };
 
 /**
+ * The match context the frontend sends to the backend.
+ *
+ * It is the deep match of the ORIGINAL CV against the vacancy: score,
+ * gaps and strengths. The backend adds it to the audit prompt and asks
+ * the auditor whether the GENERATED CV closed those gaps, so the answer
+ * can carry the alignment.
+ */
+export type MatchContext = {
+  score: number;
+  gaps: string[];
+  strengths: string[];
+};
+
+/**
+ * The vacancy the generation came from.
+ *
+ * It travels with the generation flow so the audit panel can show the
+ * three numbers (match, ATS and pre-score) with what each one
+ * measures, and so the backend receives the gaps of the match.
+ */
+export type VacancyGenerationContext = {
+  job_id: string;
+  job_title: string;
+  /** The deep AI match of the original CV (null when it was not run). */
+  match: JobMatch | null;
+  /** The deterministic pre-score of the posting (keyword overlap). */
+  prescore: number | null;
+};
+
+/**
+ * The match context to send to the backend.
+ *
+ * `null` when the generation did not come from a vacancy: the audit then
+ * behaves exactly as it always did (no match context, no alignment).
+ */
+export function buildMatchContext(
+  context: VacancyGenerationContext | null,
+): MatchContext | null {
+  const match = context?.match;
+  if (!match) return null;
+  return {
+    score: match.score,
+    gaps: match.gaps ?? [],
+    strengths: match.strengths ?? [],
+  };
+}
+
+/**
  * One saved search (spec S12).
  *
  * It carries the filters the user chose, the CV it was saved with (if

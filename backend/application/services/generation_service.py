@@ -74,6 +74,73 @@ def _get_resume_parser() -> ResumeParser:
     return _RESUME_PARSER
 
 
+# --------------------------------------------------------------------------- #
+# Display name of the generated PDF
+# --------------------------------------------------------------------------- #
+#
+# The file ON DISK keeps its ``tailored_resume_<timestamp>.pdf`` name on
+# purpose: the refinement flow passes that name back as
+# ``base_resume_filename``, the download route validates it against an
+# allowlist regex, and two generations of the same CV must not clobber
+# each other. The name the user asked for ("123.pdf" stays "123.pdf") is
+# therefore only a DISPLAY name, carried in the SSE ``Finished`` event.
+
+# Everything that is not a letter, a digit, a space, a dot, a dash, an
+# underscore or a parenthesis is dropped from a derived display name.
+_DISPLAY_NAME_DISALLOWED = re.compile(r"[^\w.\-() ]", re.UNICODE)
+
+# Longest display name (the ``.pdf`` suffix included) we hand to the browser.
+_DISPLAY_NAME_MAX_LENGTH = 120
+
+
+def derive_display_name(original_filename: Optional[str], fallback: str) -> str:
+    """The name the user sees for the generated PDF.
+
+    The uploaded CV keeps its own name in the preview and in the
+    download: if the user uploaded ``123.pdf``, the generated one is
+    called ``123.pdf`` too. The file on disk is NOT renamed (see the note
+    above): only the name the user sees changes.
+
+    The derivation is defensive — the name comes from the client:
+
+        * any directory part is dropped (``../../etc/passwd.pdf`` becomes
+          ``passwd.pdf``, ``a b/c.pdf`` becomes ``c.pdf``),
+        * the extension is forced to ``.pdf``,
+        * characters that are not letters, digits, spaces, dots, dashes,
+          underscores or parentheses are removed,
+        * the spaces are collapsed and the length is capped.
+
+    When there is no usable original name, the stored filename (the
+    fallback) is used.
+    """
+    if not original_filename:
+        return fallback
+
+    name = str(original_filename).strip()
+    if not name:
+        return fallback
+
+    # Drop any directory part. Both separators are handled: a Windows
+    # client sends backslashes, a POSIX one slashes.
+    name = name.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if not name:
+        return fallback
+
+    stem = name.rsplit(".", 1)[0] if "." in name else name
+    stem = _DISPLAY_NAME_DISALLOWED.sub(" ", stem)
+    stem = re.sub(r"\s+", " ", stem).strip()
+    if not stem:
+        return fallback
+
+    max_stem = _DISPLAY_NAME_MAX_LENGTH - len(".pdf")
+    if len(stem) > max_stem:
+        stem = stem[:max_stem].strip()
+    if not stem:
+        return fallback
+
+    return f"{stem}.pdf"
+
+
 class GenerationService:
     """The end-to-end CV generation pipeline. Streams SSE events as it runs."""
 
@@ -113,6 +180,8 @@ class GenerationService:
         photo_path: Optional[str] = None,
         accent: Optional[str] = "none",
         translate_only: bool = False,
+        original_filename: Optional[str] = None,
+        match_context: Optional[dict] = None,
     ) -> AsyncIterator[str]:
         """Yield SSE-formatted strings. See module docstring for the flow."""
         async for event in self._pipeline(
@@ -135,6 +204,8 @@ class GenerationService:
             photo_path=photo_path,
             accent=accent,
             translate_only=translate_only,
+            original_filename=original_filename,
+            match_context=match_context,
         ):
             yield event
 
@@ -162,6 +233,8 @@ class GenerationService:
         photo_path: Optional[str],
         accent: Optional[str],
         translate_only: bool = False,
+        original_filename: Optional[str] = None,
+        match_context: Optional[dict] = None,
     ) -> AsyncIterator[str]:
         """The full pipeline. Yields SSE-formatted strings.
 
@@ -615,6 +688,10 @@ IMPORTANT:
 
             output_filename = f"tailored_resume_{int(time.time())}.pdf"
             output_path = os.path.join(output_dir, output_filename)
+            # The name the user sees: the uploaded CV keeps its own name
+            # in the preview and in the download (the file on disk does
+            # NOT change — see ``derive_display_name``).
+            display_name = derive_display_name(original_filename, output_filename)
 
             use_rendercv = theme and theme != "classic_html"
             rendered = False
@@ -691,6 +768,7 @@ IMPORTANT:
                             output_path, jd=jd,
                             custom_instructions=custom_instructions,
                             domain_game=domain_game,
+                            match_context=match_context,
                         )
                     except Exception as audit_err:
                         print(f"[WARN] Auto re-audit failed: {audit_err}")
@@ -702,6 +780,7 @@ IMPORTANT:
                 "step": "Finished",
                 "progress": 100,
                 "download_url": download_url,
+                "display_name": display_name,
                 "audit_scores": audit_scores,
                 "translation": translation_meta,
                 "yaml": yaml_payload,
@@ -850,6 +929,7 @@ IMPORTANT:
         jd: Optional[str],
         custom_instructions: Optional[str],
         domain_game: Optional[str] = None,
+        match_context: Optional[dict] = None,
     ) -> dict:
         """Re-invoke the ATS audit internally against the freshly rendered PDF.
 
@@ -859,6 +939,10 @@ IMPORTANT:
         Delegates to the injected ``AuditService``. ``custom_instructions``
         is part of the legacy signature but the audit pipeline today only
         uses ``jd``; it stays for backward compat.
+
+        ``match_context`` is the optional deep match of the vacancy the CV
+        was generated for: the auditor then checks, gap by gap, whether
+        the rendered CV closes them.
         """
         if self._audit_service is None:
             raise RuntimeError(
@@ -875,6 +959,7 @@ IMPORTANT:
             pdf_path=pdf_path,
             jd_text=effective_jd,
             audit_game=audit_game,
+            match_context=match_context,
         )
 
 

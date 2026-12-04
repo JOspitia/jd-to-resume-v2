@@ -152,3 +152,68 @@ class TestAnalyzeAtsEndpoint:
         )
         keys = [k for k in _RL_HITS if k.startswith("analyze-ats:")]
         assert keys, f"no analyze-ats scope in _RL_HITS: {_RL_HITS}"
+
+
+# ---------------------------------------------------------------------------
+# The match context: the gaps of the deep match reach the auditor
+# ---------------------------------------------------------------------------
+
+
+MATCH_CONTEXT = {
+    "score": 85,
+    "gaps": ["No menciona PostgreSQL", "Le falta experiencia con Docker"],
+    "strengths": ["Python y FastAPI"],
+}
+
+
+class TestAnalyzeAtsWithMatchContext:
+    def test_match_context_reaches_the_prompt_and_the_answer(self, client, valid_pdf, stubbed_llm):
+        """The auditor receives the gaps of the deep match and the answer
+        gains the alignment: which gaps the audited CV closed."""
+        c, _ = client
+        r = c.post(
+            "/api/analyze-ats",
+            files={"file": ("input.pdf", valid_pdf, "application/pdf")},
+            data={
+                "jd": "Build a streaming CV pipeline",
+                "match_context": json.dumps(MATCH_CONTEXT),
+            },
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()
+        # The prompt carried the gaps.
+        assert "MATCH CONTEXT" in stubbed_llm.calls[0]
+        for gap in MATCH_CONTEXT["gaps"]:
+            assert gap in stubbed_llm.calls[0]
+        # The answer carries the alignment (the stub does not answer it,
+        # so the service fills it with the honest default).
+        assert body["match_alignment"]["match_score"] == 85
+        assert body["match_alignment"]["gaps_closed"] == []
+        assert body["match_alignment"]["gaps_open"] == MATCH_CONTEXT["gaps"]
+        # And the answer keeps the fields it always had.
+        assert "ats_score" in body
+
+    def test_without_match_context_the_answer_stays_as_it_is(self, client, valid_pdf, stubbed_llm):
+        """Without a context the response shape does not change."""
+        c, _ = client
+        r = c.post(
+            "/api/analyze-ats",
+            files={"file": ("input.pdf", valid_pdf, "application/pdf")},
+            data={"jd": "Build a streaming CV pipeline"},
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert "match_alignment" not in body
+        assert "MATCH CONTEXT" not in stubbed_llm.calls[0]
+
+    def test_a_broken_match_context_is_ignored(self, client, valid_pdf, stubbed_llm):
+        """A broken context must not break the audit."""
+        c, _ = client
+        r = c.post(
+            "/api/analyze-ats",
+            files={"file": ("input.pdf", valid_pdf, "application/pdf")},
+            data={"jd": "Build a streaming CV pipeline", "match_context": "not json"},
+        )
+        assert r.status_code == 200, r.text
+        assert "match_alignment" not in r.json()
+        assert "MATCH CONTEXT" not in stubbed_llm.calls[0]

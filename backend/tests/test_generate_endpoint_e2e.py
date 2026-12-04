@@ -24,12 +24,17 @@ What is NOT covered (intentional):
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
 import pymupdf  # PyMuPDF (formerly imported as `fitz`), used to build a real (tiny) test PDF
 import pytest
 from fastapi.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 
 # ---------------------------------------------------------------------------
@@ -324,3 +329,101 @@ class TestGenerateEndpoint:
         )
         keys = [k for k in _RL_HITS if k.startswith("generate:")]
         assert keys, f"no generate scope in _RL_HITS: {_RL_HITS}"
+
+
+# ---------------------------------------------------------------------------
+# The display name of the generated PDF
+# ---------------------------------------------------------------------------
+#
+# The user asked for it: the generated PDF keeps the name of the uploaded
+# CV ("123.pdf" stays "123.pdf") in the preview and in the download. The
+# file ON DISK keeps its own ``tailored_resume_<timestamp>.pdf`` name (the
+# refinement flow passes it back as ``base_resume_filename`` and the
+# download route validates it against an allowlist), so the name the user
+# sees travels in the SSE ``Finished`` event as ``display_name``.
+
+
+class TestDeriveDisplayName:
+    """The derivation of the name the user sees. The name comes from the
+    client, so it is treated as untrusted input."""
+
+    FALLBACK = "tailored_resume_1700000000.pdf"
+
+    def test_keeps_the_uploaded_name(self):
+        from application.services.generation_service import derive_display_name
+
+        assert derive_display_name("123.pdf", self.FALLBACK) == "123.pdf"
+        assert derive_display_name("Mi CV.pdf", self.FALLBACK) == "Mi CV.pdf"
+        assert derive_display_name("CV (2024).pdf", self.FALLBACK) == "CV (2024).pdf"
+
+    def test_drops_any_directory_part(self):
+        from application.services.generation_service import derive_display_name
+
+        # A hostile name keeps only the file part.
+        assert derive_display_name("../../etc/passwd.pdf", self.FALLBACK) == "passwd.pdf"
+        assert derive_display_name("a b/c.pdf", self.FALLBACK) == "c.pdf"
+        assert derive_display_name("C:\\Users\\Jane\\123.pdf", self.FALLBACK) == "123.pdf"
+        assert derive_display_name("/etc/passwd", self.FALLBACK) == "passwd.pdf"
+
+    def test_forces_the_pdf_extension(self):
+        from application.services.generation_service import derive_display_name
+
+        assert derive_display_name("123", self.FALLBACK) == "123.pdf"
+        assert derive_display_name("123.docx", self.FALLBACK) == "123.pdf"
+        assert derive_display_name("123.PDF", self.FALLBACK) == "123.pdf"
+
+    def test_drops_the_characters_that_are_not_allowed(self):
+        from application.services.generation_service import derive_display_name
+
+        assert derive_display_name("Mi CV <2024>.pdf", self.FALLBACK) == "Mi CV 2024.pdf"
+        assert derive_display_name("a;b|c.pdf", self.FALLBACK) == "a b c.pdf"
+        assert derive_display_name("CV\t2024.pdf", self.FALLBACK) == "CV 2024.pdf"
+
+    def test_falls_back_when_there_is_no_usable_name(self):
+        from application.services.generation_service import derive_display_name
+
+        assert derive_display_name(None, self.FALLBACK) == self.FALLBACK
+        assert derive_display_name("", self.FALLBACK) == self.FALLBACK
+        assert derive_display_name("   ", self.FALLBACK) == self.FALLBACK
+        assert derive_display_name("///", self.FALLBACK) == self.FALLBACK
+        assert derive_display_name("<<<>>>.pdf", self.FALLBACK) == self.FALLBACK
+
+    def test_caps_the_length(self):
+        from application.services.generation_service import derive_display_name
+
+        derived = derive_display_name("a" * 300 + ".pdf", self.FALLBACK)
+        assert len(derived) <= 120
+        assert derived.endswith(".pdf")
+
+
+class TestDisplayNameInTheSseEvent:
+    """The ``Finished`` event carries the name the user sees."""
+
+    def test_finished_event_carries_the_display_name(self, client, valid_pdf):
+        c, _ = client
+        r = c.post(
+            "/api/generate",
+            files={"file": ("123.pdf", valid_pdf, "application/pdf")},
+            data={"theme": "classic_html"},
+        )
+        assert r.status_code == 200, r.text
+        events = [line for line in r.text.splitlines() if line.startswith("data: ")]
+        last = json.loads(events[-1].removeprefix("data: "))
+        assert last.get("display_name") == "123.pdf", last
+
+    def test_the_stored_filename_does_not_change(self, client, valid_pdf):
+        """The file on disk keeps its own name: the download route only
+        accepts ``tailored_resume_<timestamp>.pdf``."""
+        c, _ = client
+        r = c.post(
+            "/api/generate",
+            files={"file": ("123.pdf", valid_pdf, "application/pdf")},
+            data={"theme": "classic_html"},
+        )
+        assert r.status_code == 200, r.text
+        events = [line for line in r.text.splitlines() if line.startswith("data: ")]
+        last = json.loads(events[-1].removeprefix("data: "))
+        stored = last["download_url"].rsplit("/", 1)[-1]
+        assert stored.startswith("tailored_resume_")
+        assert stored.endswith(".pdf")
+        assert stored != "123.pdf"

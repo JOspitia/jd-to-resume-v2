@@ -33,9 +33,16 @@ export type VacantesTabProps = {
   jobs: JobSearchState;
   /** Takes the chosen posting into the generation flow. */
   onRecreateCv: (posting: JobPosting) => void;
+  /**
+   * The CV already loaded in the generator (its name).
+   *
+   * The panel uses it to confirm that the CV is not going to be asked
+   * for a second time when the vacancy travels to the generator.
+   */
+  generatorCvName: string | null;
 };
 
-export function VacantesTab({ jobs, onRecreateCv }: VacantesTabProps) {
+export function VacantesTab({ jobs, onRecreateCv, generatorCvName }: VacantesTabProps) {
   const handleCvChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -312,6 +319,8 @@ export function VacantesTab({ jobs, onRecreateCv }: VacantesTabProps) {
             onRetry={jobs.handleRetry}
             onMatch={() => void jobs.handleMatch()}
             onRecreate={onRecreateCv}
+            cvName={jobs.cvFile?.name ?? null}
+            generatorCvName={generatorCvName}
           />
         </Section>
       )}

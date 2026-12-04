@@ -51,7 +51,53 @@ export type VacantesDetailProps = {
   onRetry: () => void;
   onMatch: () => void;
   onRecreate: (posting: JobPosting) => void;
+  /** The CV loaded in this tab (its name, for the confirmation). */
+  cvName: string | null;
+  /**
+   * The CV loaded in the generator (its name, for the confirmation).
+   *
+   * When there is one, that is the CV the generation uses: it was the
+   * user's explicit choice in the other tab.
+   */
+  generatorCvName: string | null;
 };
+
+/**
+ * The short confirmation about the CV the generator is going to use.
+ *
+ * The user asked for it: after "Recrear CV por oferta" the generator
+ * must not ask for the CV again — the one uploaded here is already
+ * loaded. When the generator has a CV of its own, that one stays.
+ */
+function CvHandoffNote({
+  cvName,
+  generatorCvName,
+}: {
+  cvName: string | null;
+  generatorCvName: string | null;
+}) {
+  if (generatorCvName) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        El generador de CV ya tiene «{generatorCvName}» cargado: se va a usar ese, no
+        te lo vamos a volver a pedir.
+      </p>
+    );
+  }
+  if (cvName) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        Tu CV «{cvName}» se carga solo en el generador: no te lo vamos a volver a
+        pedir.
+      </p>
+    );
+  }
+  return (
+    <p className="text-xs text-muted-foreground italic">
+      * Sin CV cargado: el generador te lo va a pedir.
+    </p>
+  );
+}
 
 export function VacantesDetail({
   posting,
@@ -65,6 +111,8 @@ export function VacantesDetail({
   onRetry,
   onMatch,
   onRecreate,
+  cvName,
+  generatorCvName,
 }: VacantesDetailProps) {
   if (status === 'loading') {
     return (
@@ -134,6 +182,7 @@ export function VacantesDetail({
               <Wand2 className="w-4 h-4" aria-hidden="true" />
               Recrear CV por oferta
             </Button>
+            <CvHandoffNote cvName={cvName} generatorCvName={generatorCvName} />
             <p className="text-xs text-muted-foreground italic">
               * Sin la descripción completa, el CV se arma con los datos del listado.
             </p>
@@ -310,6 +359,7 @@ export function VacantesDetail({
           <Wand2 className="w-4 h-4" aria-hidden="true" />
           Recrear CV por oferta
         </Button>
+        <CvHandoffNote cvName={cvName} generatorCvName={generatorCvName} />
         <p className="text-xs text-muted-foreground italic mt-2">
           * Lleva esta oferta al generador de CV: completa la descripción de la vacante
           y el cargo objetivo, y te deja listo para generar.

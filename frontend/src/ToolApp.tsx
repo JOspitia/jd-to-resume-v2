@@ -14,7 +14,8 @@ import type { YamlEditorOps } from './hooks/useYamlEditor';
 import { apiUrl } from './lib/api';
 import { buildGenerationJobDescription } from './lib/jobsApi';
 import { downloadPdfOrOpen } from './lib/pdf';
-import type { JobPosting } from './types/jobs';
+import type { JobPosting, VacancyGenerationContext } from './types/jobs';
+import { buildMatchContext } from './types/jobs';
 
 import { Section } from './components/Section';
 import { DeliverableSwitch } from './components/DeliverableSwitch';
@@ -85,19 +86,6 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
     generation.setStatus('error');
   }, []);
 
-  const audit = useAudit(profile, handleMissingFile);
-  const generation = useGeneration({ profile, audit, yamlOpsRef });
-  generationRef.current = generation;
-  const yamlEditor = useYamlEditor({ profile, generation, audit });
-  yamlOpsRef.current = yamlEditor.ops;
-  // "Change the design, keep the text" — re-renders the current YAML without
-  // calling the LLM.
-  const redesign = useRedesign({ profile, generation });
-  // Cover letter deliverable — same inputs, different prompt + response.
-  const coverLetter = useCoverLetter({ profile });
-
-  const isCoverLetter = profile.deliverable === 'cover_letter';
-
   /**
    * The two sections of the tool (spec S7).
    *
@@ -110,11 +98,46 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
   const jobs = useJobSearch();
 
   /**
+   * The vacancy the generation came from.
+   *
+   * It holds the deep match (AI, against the original CV) and the
+   * pre-score (deterministic, keyword overlap). The audit panel shows
+   * them next to the ATS of the generated CV — three numbers, three
+   * different measures — and the match gaps travel to the backend so
+   * the auditor can check whether the generated CV closed them.
+   */
+  const [vacancyContext, setVacancyContext] = useState<VacancyGenerationContext | null>(
+    null,
+  );
+  /** What the backend receives as `match_context` (null without a match). */
+  const matchContext = buildMatchContext(vacancyContext);
+
+  const audit = useAudit(profile, handleMissingFile, matchContext);
+  const generation = useGeneration({ profile, audit, yamlOpsRef, matchContext });
+  generationRef.current = generation;
+  const yamlEditor = useYamlEditor({ profile, generation, audit });
+  yamlOpsRef.current = yamlEditor.ops;
+  // "Change the design, keep the text" — re-renders the current YAML without
+  // calling the LLM.
+  const redesign = useRedesign({ profile, generation });
+  // Cover letter deliverable — same inputs, different prompt + response.
+  const coverLetter = useCoverLetter({ profile });
+
+  const isCoverLetter = profile.deliverable === 'cover_letter';
+
+  /**
    * "Recrear CV por oferta" (spec S11).
    *
    * The chosen posting travels to the generation flow as the very same
    * `jd` and `target_role` the user would have typed by hand: the
    * `/api/generate` contract does not change at all, only what fills it.
+   *
+   * Two things travel with it:
+   *   * the CV the user already uploaded in this tab — the generator
+   *     must not ask for it a second time (the user asked for exactly
+   *     that), and
+   *   * the match of the vacancy, so the audit can cross the gaps of
+   *     the match against the generated CV.
    */
   const handleRecreateCv = useCallback(
     (posting: JobPosting) => {
@@ -123,10 +146,33 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
       // The vacancy pane has to be the visible one: the "Requerimientos"
       // mode would hide the description we just filled.
       profile.setStep2Mode('jd');
+      // The CV the user already uploaded in this tab: when the
+      // generator has none, it takes this one instead of asking again.
+      // When the generator already has a file, that one stays: it was
+      // the user's explicit choice in the other tab.
+      if (!profile.file && jobs.cvFile) {
+        profile.setFile(jobs.cvFile);
+      }
+      // The vacancy the generation comes from: its match (AI) and its
+      // pre-score (deterministic) travel with the flow so the audit
+      // panel can show the three numbers and the auditor can cross the
+      // gaps of the match against the generated CV.
+      const prescore =
+        posting.prescore?.score ??
+        jobs.postings.find((item) => item.id === posting.id)?.prescore?.score ??
+        null;
+      const match =
+        jobs.match && jobs.match.job_id === posting.id ? jobs.match : null;
+      setVacancyContext({
+        job_id: posting.id,
+        job_title: posting.title,
+        match,
+        prescore,
+      });
       setTab('cv');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [profile],
+    [profile, jobs],
   );
 
   /**
@@ -190,6 +236,8 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
     coverLetter.reset();
     // The vacancy search is a flow of its own: it is cleared too.
     jobs.reset();
+    // And so is the vacancy the generation came from.
+    setVacancyContext(null);
     try {
       await fetch(apiUrl('/api/clear-cache'), { method: 'POST' });
     } catch (e) {
@@ -288,7 +336,11 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
       {/* Main flow — numbered sections */}
       <div className="w-full max-w-5xl space-y-6 z-10">
         {tab === 'vacantes' ? (
-          <VacantesTab jobs={jobs} onRecreateCv={handleRecreateCv} />
+          <VacantesTab
+            jobs={jobs}
+            onRecreateCv={handleRecreateCv}
+            generatorCvName={profile.file?.name ?? null}
+          />
         ) : (
           <>
         {/* Deliverable switch — not a numbered step: it decides what the
@@ -441,6 +493,7 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
               auditScores={generation.auditScores}
               translationMeta={generation.translationMeta}
               scoreHistory={audit.scoreHistory}
+              pdfDisplayName={generation.displayName}
               onReopenYamlEditor={yamlEditor.handleReopenYamlEditor}
               onOpenRedesign={redesign.openPanel}
               redesignPanel={
@@ -457,21 +510,23 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
                   />
                 ) : null
               }
-              onAudit={() => audit.handleValidateATS()}
+              onAudit={() => void generation.auditGeneratedPdf()}
               onTranslate={() => {
                 generation.setForceTranslateToEnglish(true);
                 generation.handleGenerate();
               }}
               onReset={handleResetProcess}
-              onPreviewPdf={() =>
+              onPreviewPdf={(filename) =>
                 openPdfPreview(
                   generation.downloadUrl,
-                  'Tailored_Resume.pdf',
-                  'Tu CV adaptado',
+                  filename,
+                  generation.displayName
+                    ? `Tu CV adaptado · ${filename}`
+                    : 'Tu CV adaptado',
                 )
               }
-              onDownloadPdf={() =>
-                void downloadPdfFile(generation.downloadUrl, 'Tailored_Resume.pdf')
+              onDownloadPdf={(filename) =>
+                void downloadPdfFile(generation.downloadUrl, filename)
               }
             />
 
@@ -507,6 +562,9 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
               strictEditsOnly={profile.strictEditsOnly}
               onStrictEditsOnlyChange={profile.setStrictEditsOnly}
               onRegenerateWithFeedback={generation.handleRegenerateWithFeedback}
+              vacancyMatch={vacancyContext?.match ?? null}
+              vacancyPrescore={vacancyContext?.prescore ?? null}
+              vacancyJobTitle={vacancyContext?.job_title ?? null}
             />
           </>
         )}
