@@ -78,7 +78,7 @@ export const JOB_SORT_OPTIONS: { id: JobSortOrder; label: string }[] = [
 export type JobPerProviderLimit = 10 | 25 | 50;
 
 /** The default number of postings per source. */
-export const JOB_DEFAULT_PER_PROVIDER_LIMIT: JobPerProviderLimit = 25;
+export const JOB_DEFAULT_PER_PROVIDER_LIMIT: JobPerProviderLimit = 50;
 
 /** The limits the UI offers (one posting count per source). */
 export const JOB_PER_PROVIDER_LIMIT_OPTIONS: {
@@ -192,7 +192,7 @@ export type JobSearchResponse = {
 
 /** Body of `POST /api/jobs/search`. */
 export type JobSearchRequest = {
-  keywords: string;
+  keywords?: string;
   location?: string;
   freshness_seconds?: number;
   start?: number;
@@ -207,6 +207,8 @@ export type JobSearchRequest = {
    * request without it would silently use the default of the server.
    */
   per_provider_limit: number;
+  /** Number of postings per display page (sliced from backend cache). */
+  page_size?: number;
 };
 
 /** Answer of `POST /api/jobs/cv`. */

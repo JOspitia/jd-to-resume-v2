@@ -339,10 +339,10 @@ export function useJobSearch() {
   /** Runs the search with the current filters. */
   const handleSearch = useCallback(async () => {
     const trimmedKeywords = keywords.trim();
-    if (!trimmedKeywords) {
+    if (!trimmedKeywords && !cvId) {
       setError({
         kind: 'invalid',
-        message: 'Escribí un cargo o rol para buscar (por ejemplo "desarrollador de software").',
+        message: 'Escribí un cargo o rol para buscar, o subí tu CV para buscar automáticamente.',
       });
       setStatus('error');
       return;
@@ -353,13 +353,14 @@ export function useJobSearch() {
     );
 
     const request: JobSearchRequest = {
-      keywords: trimmedKeywords,
       language,
       modality,
       sort: cvId && sort === 'match' ? 'match' : 'recent',
       per_provider_limit: perProviderLimit,
+      page_size: 20,
     };
 
+    if (trimmedKeywords) request.keywords = trimmedKeywords;
     const trimmedLocation = location.trim();
     if (trimmedLocation) request.location = trimmedLocation;
     if (freshnessOption?.seconds) request.freshness_seconds = freshnessOption.seconds;
@@ -407,7 +408,7 @@ export function useJobSearch() {
   const handleLoadMore = useCallback(async () => {
     if (loadingMore || !hasMore) return;
     const trimmedKeywords = keywords.trim();
-    if (!trimmedKeywords) return;
+    if (!trimmedKeywords && !cvId) return;
 
     // How many postings the list holds now: the backend answers with the
     // whole accumulated list, so a list that did not grow is a list that
@@ -419,14 +420,15 @@ export function useJobSearch() {
     );
 
     const request: JobSearchRequest = {
-      keywords: trimmedKeywords,
       language,
       modality,
       sort: cvId && sort === 'match' ? 'match' : 'recent',
       start: nextStart,
       per_provider_limit: perProviderLimit,
+      page_size: 20,
     };
 
+    if (trimmedKeywords) request.keywords = trimmedKeywords;
     const trimmedLocation = location.trim();
     if (trimmedLocation) request.location = trimmedLocation;
     if (freshnessOption?.seconds) request.freshness_seconds = freshnessOption.seconds;

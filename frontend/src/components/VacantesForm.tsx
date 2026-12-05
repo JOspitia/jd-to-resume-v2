@@ -121,7 +121,11 @@ export function VacantesForm({
             type="text"
             value={keywords}
             onChange={(e) => onKeywordsChange(e.target.value)}
-            placeholder="e.g. desarrollador de software"
+            placeholder={
+              hasCv
+                ? 'Opcional: vacío = buscar según tu CV'
+                : 'e.g. desarrollador de software'
+            }
             className={inputClass}
           />
         </div>
