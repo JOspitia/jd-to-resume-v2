@@ -348,18 +348,26 @@ Si se consulta antes de que pase el piso, la API responde **HTTP 429** diciendo 
 | Variable | Default | Qué hace |
 |---|---|---|
 | `JOB_SEARCH_ENABLED` | `1` | `0` apaga la búsqueda de vacantes: no se registra ningún proveedor y la búsqueda responde **503** con la causa real. |
-| `JOB_SEARCH_PROVIDERS` | `linkedin_guest,computrabajo` | Cadena de proveedores separados por comas, en orden de consulta: el primero que responde gana. Los nombres desconocidos se ignoran, así que un typo no tumba el endpoint. |
+| `JOB_SEARCH_PROVIDERS` | `linkedin_guest,computrabajo,magneto,getonboard,buscotrabajo` | Cadena de proveedores separados por comas, en orden de consulta: el primero que responde gana. Los nombres desconocidos se ignoran, así que un typo no tumba el endpoint. `serpapi` se agrega solo si hay `SERPAPI_API_KEY`. |
 | `JOBS_CACHE_TTL_SECONDS` | `300` | TTL de la caché de resultados y de detalles, en segundos. |
 | `JOB_ALERTS_ENABLED` | `1` | `0` apaga el polling de las alertas de vacantes nuevas. |
 | `JOB_ALERT_POLL_INTERVAL_SECONDS` | `3600` | Piso del polling: segundos mínimos entre dos consultas de la misma búsqueda guardada. |
 
 ### De dónde salen los datos (y qué límites tienen)
 
-Hay **dos fuentes**, y el orden importa: la primera que responde gana.
+Hay **seis fuentes**, y el orden importa: la primera que responde gana.
 
 **1. LinkedIn, por sus endpoints públicos** (`/jobs-guest/...`), los mismos que usa el sitio sin iniciar sesión. **No son una API oficial**: no hay contrato, no hay soporte y LinkedIn los bloquea en su `robots.txt` y prohíbe el acceso automatizado en su User Agreement. Conviene decirlo claro: el uso es por cuenta y riesgo de quien lo despliega, y el feature está pensado para uso personal y de bajo volumen. Además **limita por IP**: con unas pocas requests seguidas ya responde 429.
 
 **2. Computrabajo Colombia** (`co.computrabajo.com`), que es la fuente local de verdad: vacantes de Cali y el Valle del Cauca con empresa, ubicación, salario, jornada, requisitos y antigüedad. Su `robots.txt` **no bloquea las rutas de listado** (solo las variantes filtradas y ordenadas), así que el listado es accesible.
+
+**3. Magneto365**, uno de los portales más grandes de Colombia: su `robots.txt` permite el listado y su paginación, y es el único que publica empresa, **tipo de contrato** (`termino_fijo`, `obra_o_labor`…) y **rango salarial en COP**. No publica la fecha en el HTML, así que sus vacantes se ordenan de últimas.
+
+**4. Get on Board**, feed XML sin clave con vacantes LATAM y fecha exacta. No se puede filtrar en el servidor: el proveedor filtra del lado del cliente por cargo y ubicación.
+
+**5. BuscoTrabajo**, agregador sin clave que reúne LinkedIn, Computrabajo, Magneto, elempleo, Torre y Get on Board, con filtros de país, ciudad, frescura y origen. Su cuota de muestra es muy chica (responde 429 a las pocas consultas), así que es el último eslabón de la cadena. Cada vacante conserva el portal de origen y el enlace a la publicación original, como esos portales exigen.
+
+**6. SerpApi (Google Jobs)**, **opt-in**: requiere `SERPAPI_API_KEY` y su plan gratuito da 250 búsquedas por mes. Google Jobs no tiene API oficial; esta es la envoltura de SerpApi. Se activa con `JOB_SEARCH_PROVIDERS=serpapi`.
 
 **El presupuesto de cada proveedor es corto y explícito**: 15 s de timeout por request, un reintento de 2 s y 20 s por proveedor como máximo. No hay esperas largas: cuando una fuente limita, el backend **pasa a la siguiente de inmediato** y, si todas fallan, sirve la entrada vencida de la caché marcada con `meta.stale`. Un 429 nunca se convierte en una lista vacía, porque una lista vacía se leería como "no hay vacantes" y eso no sería cierto.
 
@@ -858,7 +866,8 @@ Crea `backend/.env` con lo que necesites. El sistema funciona con sólo Gemini; 
 | `LINKEDIN_EMAIL` | No | Si existe, se intenta Playwright autenticado. |
 | `LINKEDIN_PASSWORD` | No | Credencial para `LINKEDIN_EMAIL`. |
 | `JOB_SEARCH_ENABLED` | No | `1` (default) \| `0` apaga la búsqueda de vacantes: no se registra ningún proveedor y la búsqueda responde **503**. |
-| `JOB_SEARCH_PROVIDERS` | No | Cadena de proveedores de vacantes, en orden de consulta: `linkedin_guest,computrabajo` (default). Los nombres desconocidos se ignoran. |
+| `JOB_SEARCH_PROVIDERS` | No | Cadena de proveedores de vacantes, en orden de consulta: `linkedin_guest,computrabajo,magneto,getonboard,buscotrabajo` (default). Los nombres desconocidos se ignoran. `serpapi` requiere `SERPAPI_API_KEY`. |
+| `SERPAPI_API_KEY` | No | API key de SerpApi. Habilita el proveedor de **Google Jobs** (opt-in con `JOB_SEARCH_PROVIDERS=serpapi`). Sin la key, ese proveedor no se construye. |
 | `JOBS_CACHE_TTL_SECONDS` | No | TTL de la caché de resultados y de detalles de vacantes, en segundos. Default `300`. |
 | `JOB_ALERTS_ENABLED` | No | `1` (default) \| `0` apaga el polling de las alertas de vacantes nuevas. |
 | `JOB_ALERT_POLL_INTERVAL_SECONDS` | No | Piso del polling: segundos mínimos entre dos consultas de la misma búsqueda guardada. Default `3600` (una hora). |

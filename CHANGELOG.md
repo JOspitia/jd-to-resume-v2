@@ -73,6 +73,47 @@ dormido 66 s adentro.
 
 ---
 
+## 2026-12-05 — Sesión "Google Jobs y agregadores: dos fuentes más"
+
+**Tipo:** feature.
+
+**Contexto.** El usuario pidió no limitarse a LinkedIn sino a las
+plataformas que se usan en Colombia, y preguntó si Google Jobs tendría
+una API.
+
+**Lo que se resolvió verificando en vivo:**
+
+- **Google Jobs no tiene API oficial.** Lo alcanzable es la envoltura de
+  SerpApi (`engine=google_jobs`), que **requiere API key** y cuyo plan
+  gratuito da **250 búsquedas por mes** ( Starter: $25/mes por 1000).
+  JSearch sobre RapidAPI es la alternativa, pero su plan básico cuesta
+  $25/mes con 200 requests. Se implementó SerpApi como proveedor
+  **opt-in**: sin `SERPAPI_API_KEY` no se construye, así que un despliegue
+  sin la key se comporta exactamente como antes.
+- **Torre no sirve sin credencial.** El endpoint público de búsqueda
+  (`search.torre.co/opportunities/_search`) responde **400 "Invalid
+  request"** a todos los cuerpos probados, incluido el que documenta el
+  cliente OSS que se había usado como referencia; la API oficial pide
+  un bearer token. Queda descartada como proveedor sin key.
+- **BuscoTrabajo sí sirve y sin key.** Agrega filtros de país, ciudad,
+  frescura y origen, fecha exacta, y agrupa LinkedIn, Computrabajo,
+  Magneto, elempleo, Torre y Get on Board. Su **cuota de muestra es
+  muy chica**: responde 429 ("Se alcanzó la cuota o capacidad de la
+  muestra gratuita") a las pocas consultas, así que va como último
+  eslabón de la cadena y su 429 se traduce en throttle que hace pasar al
+  siguiente proveedor. Cada vacante conserva el portal de origen y el
+  enlace a la publicación original, como exigen esos portales.
+
+**Cadena por defecto:**
+`linkedin_guest → computrabajo → magneto → getonboard → buscotrabajo`,
+con `serpapi` opt-in por `JOB_SEARCH_PROVIDERS` + `SERPAPI_API_KEY`.
+
+**Verificación:** 78 tests nuevos; **1082 en la suite completa del
+backend**, todos en verde. La cadena por defecto se prueba con los cinco
+proveedores y se prueba que SerpApi no se construye sin la key.
+
+---
+
 ## 2026-12-04 — Sesión "Buscar y analizar vacantes"
 
 **Tipo:** feature.
