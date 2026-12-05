@@ -142,6 +142,17 @@ def _tokens(text: str | None) -> list[str]:
     return tokens
 
 
+def _word_set(text: str | None) -> set[str]:
+    """Return the whole words of a text.
+
+    Whole words and not substrings: "cali" is a substring of "mexicali",
+    so a substring match made a job in Mexicali, Mexico look like a job
+    in Cali. The word set is what the place of an offer is compared
+    against.
+    """
+    return set(re.findall(r"[a-z0-9]+", _fold(text or "")))
+
+
 def _html_to_text(fragment: str | None) -> str:
     """Turn the HTML of the feed into readable text.
 
@@ -239,6 +250,16 @@ class FeedJob:
         """The text the location of a query is looked for in."""
         return _fold(" ".join([self.city, self.region, self.country]))
 
+    @property
+    def place_words(self) -> set[str]:
+        """The whole words of the place of the offer.
+
+        Matching is done against words, not against substrings: "cali" is
+        a substring of "mexicali", so a substring match made a job in
+        Mexicali, Mexico look like a job in Cali.
+        """
+        return _word_set(" ".join([self.city, self.region, self.country]))
+
 
 class GetOnBoardSession:
     """The transport of the provider: one opener, one browser identity."""
@@ -311,7 +332,7 @@ class GetOnBoardJobProvider:
         for job in jobs:
             if keywords and not _matches(job.searchable, keywords):
                 continue
-            if location and not _matches(job.place, location):
+            if location and not _place_matches(job, location):
                 continue
             postings.append(self._to_posting(job))
             if len(postings) >= self._limit:
@@ -477,6 +498,24 @@ def _to_feed_job(element: ElementTree.Element) -> FeedJob | None:
 def _matches(haystack: str, tokens: list[str]) -> bool:
     """Return whether a text names one of the tokens of the query."""
     return any(token in haystack for token in tokens)
+
+
+def _place_matches(job: "FeedJob", location: list[str]) -> bool:
+    """Return whether the place of an offer answers the location asked.
+
+    The tokens of the location are matched against the **whole words** of
+    the place, and the strict reading wins: an offer must name every word
+    of the location ("Cali, Valle del Cauca" needs "cali", "valle" and
+    "cauca"). When nothing answers that strictly, the loose reading is
+    used — an offer that says only "Cali" still answers "Cali, Valle del
+    Cauca" — so the recall is not lost.
+    """
+    words = job.place_words
+    if not words:
+        return False
+    if all(token in words for token in location):
+        return True
+    return any(token in words for token in location)
 
 
 __all__ = ["FeedJob", "GetOnBoardJobProvider", "GetOnBoardSession"]

@@ -425,3 +425,64 @@ def test_the_session_sends_the_browser_identity() -> None:
     session = GetOnBoardSession(timeout=5.0)
 
     assert session.timeout == 5.0
+
+
+# ---------------------------------------------------------------------------
+# The place of an offer is matched by whole words.
+# ---------------------------------------------------------------------------
+
+
+def _feed_with(city: str, region: str = "", country: str = "") -> str:
+    return (
+        "<source version=\"2.0\"><publisher>Get on Board</publisher>"
+        "<job>"
+        "<title><![CDATA[Desarrollador Senior de Software]]></title>"
+        "<date><![CDATA[2026-12-04 10:00:00 UTC]]></date>"
+        "<referencenumber><![CDATA[R-1]]></referencenumber>"
+        "<url><![CDATA[https://www.getonbrd.com/jobs/x-1]]></url>"
+        "<company><![CDATA[Acme]]></company>"
+        f"<city><![CDATA[{city}]]></city>"
+        f"<region><![CDATA[{region}]]></region>"
+        f"<country><![CDATA[{country}]]></country>"
+        "<description><![CDATA[Buscamos un desarrollador.]]></description>"
+        "</job></source>"
+    )
+
+
+def _search(feed: str, location: str):
+    from adapters.jobs.getonboard_provider import GetOnBoardJobProvider
+    from domain.job_posting import JobQuery
+
+    provider = GetOnBoardJobProvider(fetch=lambda url: feed)
+    return provider.search(JobQuery(keywords="desarrollador", location=location))
+
+
+def test_a_place_that_only_contains_the_city_as_a_substring_does_not_match():
+    """'cali' is a substring of 'mexicali'.
+
+    The first implementation matched substrings, so a job in Mexicali,
+    Mexico answered a search for "Cali, Valle del Cauca".
+    """
+    feed = _feed_with(city="Mexicali", country="Mexico")
+
+    assert _search(feed, "Cali, Valle del Cauca") == []
+
+
+def test_a_place_that_names_the_city_matches():
+    feed = _feed_with(city="Cali", region="Valle del Cauca", country="Colombia")
+
+    assert len(_search(feed, "Cali, Valle del Cauca")) == 1
+
+
+def test_a_place_that_names_only_the_city_still_matches():
+    """The loose reading keeps the recall: an offer that says only "Cali"
+    answers "Cali, Valle del Cauca"."""
+    feed = _feed_with(city="Cali", country="Colombia")
+
+    assert len(_search(feed, "Cali, Valle del Cauca")) == 1
+
+
+def test_a_place_in_another_city_does_not_match():
+    feed = _feed_with(city="Bogotá", country="Colombia")
+
+    assert _search(feed, "Cali, Valle del Cauca") == []
