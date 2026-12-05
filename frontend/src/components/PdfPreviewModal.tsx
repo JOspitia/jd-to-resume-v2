@@ -111,12 +111,21 @@ export function PdfPreviewModal({ url, filename, title, onClose }: PdfPreviewMod
     >
       <div className="flex flex-col w-full max-w-5xl h-[92vh] bg-card border-4 border-border shadow-neo-lg">
         <div className="flex items-center justify-between gap-3 p-4 border-b-4 border-border bg-muted">
-          <h2
-            id="pdf-preview-title"
-            className="text-lg md:text-xl font-extrabold font-serif text-foreground truncate"
-          >
-            {title}
-          </h2>
+          <div className="min-w-0">
+            <h2
+              id="pdf-preview-title"
+              className="text-lg md:text-xl font-extrabold font-serif text-foreground truncate"
+            >
+              {title}
+            </h2>
+            {/* The name the file gets when the user downloads it: the
+                uploaded CV keeps its own name. */}
+            {filename !== title && (
+              <p className="text-xs font-mono uppercase tracking-wide text-muted-foreground truncate">
+                Se descarga como: {filename}
+              </p>
+            )}
+          </div>
           <div className="flex items-center gap-2 shrink-0">
             <Button
               variant="secondary"

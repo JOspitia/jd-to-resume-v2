@@ -29,7 +29,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from domain_games import GAMES, get_game  # noqa: E402
-from domain.audit_prompts import build_audit_prompt  # noqa: E402
+from domain.audit_prompts import (  # noqa: E402
+    build_audit_prompt,
+    normalize_match_alignment,
+    parse_match_context,
+)
 
 
 RESUME_TEXT = "Sample resume text used in tests."
@@ -220,3 +224,137 @@ def test_audit_prompt_unknown_game_falls_back_to_tech_seeds():
     # The safe default keeps tech inventory available.
     assert "Docker" in prompt
     assert "Pytest" in prompt
+
+
+# ---------------------------------------------------------------------------
+# Match context: the gaps of the deep match are crossed against the CV
+# ---------------------------------------------------------------------------
+
+
+MATCH_CONTEXT = {
+    "score": 85,
+    "gaps": ["No menciona PostgreSQL", "Le falta experiencia con Docker"],
+    "strengths": ["Python y FastAPI"],
+}
+
+
+def test_audit_prompt_without_match_context_is_unchanged():
+    """Without a match context the prompt must be EXACTLY the one it was:
+    no match block, no request for the alignment."""
+    prompt = build_audit_prompt(RESUME_TEXT, JD_TEXT, GAMES["tech"])
+    assert "MATCH CONTEXT" not in prompt
+    assert "match_alignment" not in prompt
+    # An explicit ``None`` changes nothing either.
+    assert build_audit_prompt(RESUME_TEXT, JD_TEXT, GAMES["tech"], None) == prompt
+
+
+def test_audit_prompt_with_match_context_keeps_the_base_prompt():
+    """With a context the base prompt is still there: the match block is
+    ADDED, not a replacement."""
+    base = build_audit_prompt(RESUME_TEXT, JD_TEXT, GAMES["tech"])
+    prompt = build_audit_prompt(RESUME_TEXT, JD_TEXT, GAMES["tech"], MATCH_CONTEXT)
+    assert prompt.startswith(base)
+    assert "MATCH CONTEXT" in prompt
+    assert "match_alignment" in prompt
+    # The gaps and the score of the match travel to the auditor.
+    assert "85" in prompt
+    for gap in MATCH_CONTEXT["gaps"]:
+        assert gap in prompt
+    for strength in MATCH_CONTEXT["strengths"]:
+        assert strength in prompt
+
+
+def test_audit_prompt_with_match_context_keeps_the_existing_json_example():
+    """The existing response contract must survive: the same keys, the
+    same per-game seeds."""
+    prompt = build_audit_prompt(RESUME_TEXT, JD_TEXT, GAMES["tech"], MATCH_CONTEXT)
+    for key in (
+        "ats_score",
+        "match_level",
+        "matched_keywords",
+        "missing_keywords",
+        "ai_detection_score",
+        "ai_tone_verdict",
+        "ai_humanize_tips",
+        "ats_formatting_score",
+        "actionable_tips",
+    ):
+        assert f'"{key}"' in prompt
+
+
+# ---------------------------------------------------------------------------
+# parse_match_context
+# ---------------------------------------------------------------------------
+
+
+def test_parse_match_context_reads_the_json_the_frontend_sends():
+    import json
+
+    raw = json.dumps(MATCH_CONTEXT)
+    parsed = parse_match_context(raw)
+    assert parsed == MATCH_CONTEXT
+
+
+def test_parse_match_context_ignores_garbage():
+    assert parse_match_context(None) is None
+    assert parse_match_context("") is None
+    assert parse_match_context("   ") is None
+    assert parse_match_context("not json at all") is None
+    assert parse_match_context("[1, 2, 3]") is None
+
+
+def test_parse_match_context_drops_unusable_items_and_clamps_the_score():
+    parsed = parse_match_context(
+        '{"score": 250, "gaps": ["ok", 42, "  "], "strengths": "not a list"}'
+    )
+    assert parsed is not None
+    assert parsed["score"] == 100
+    assert parsed["gaps"] == ["ok"]
+    assert parsed["strengths"] == []
+
+
+def test_parse_match_context_without_anything_usable_is_none():
+    assert parse_match_context('{"score": 0, "gaps": [], "strengths": []}') is None
+
+
+# ---------------------------------------------------------------------------
+# normalize_match_alignment
+# ---------------------------------------------------------------------------
+
+
+def test_normalize_match_alignment_adds_the_object_when_the_model_omits_it():
+    audit = {"ats_score": 88}
+    normalized = normalize_match_alignment(audit, MATCH_CONTEXT)
+    assert normalized["ats_score"] == 88, "the answer must stay additive"
+    assert normalized["match_alignment"] == {
+        "match_score": 85,
+        "gaps_closed": [],
+        "gaps_open": MATCH_CONTEXT["gaps"],
+    }
+
+
+def test_normalize_match_alignment_keeps_the_model_answer():
+    audit = {
+        "ats_score": 88,
+        "match_alignment": {
+            "match_score": 85,
+            "gaps_closed": ["No menciona PostgreSQL"],
+            "gaps_open": ["Le falta experiencia con Docker"],
+        },
+    }
+    normalized = normalize_match_alignment(audit, MATCH_CONTEXT)
+    assert normalized["match_alignment"]["gaps_closed"] == ["No menciona PostgreSQL"]
+    assert normalized["match_alignment"]["gaps_open"] == [
+        "Le falta experiencia con Docker"
+    ]
+
+
+def test_normalize_match_alignment_derives_the_open_gaps():
+    """The model closed one gap and did not say which ones are open: the
+    ones it did not confirm are, by definition, still open."""
+    audit = {"match_alignment": {"gaps_closed": ["No menciona PostgreSQL"]}}
+    normalized = normalize_match_alignment(audit, MATCH_CONTEXT)
+    assert normalized["match_alignment"]["match_score"] == 85
+    assert normalized["match_alignment"]["gaps_open"] == [
+        "Le falta experiencia con Docker"
+    ]

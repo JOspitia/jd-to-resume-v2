@@ -1,7 +1,8 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { ShieldCheck, BarChart3, AlertCircle, CheckCircle2, AlertTriangle, Sparkles, Edit3, RefreshCw } from 'lucide-react';
+import { ShieldCheck, BarChart3, AlertCircle, CheckCircle2, AlertTriangle, Sparkles, Edit3, RefreshCw, Scale } from 'lucide-react';
 
 import type { AuditData } from '../types/audit';
+import type { JobMatch } from '../types/jobs';
 
 /**
  * AuditPanel — T13 of the UX refactor (specs S4, S6).
@@ -23,7 +24,52 @@ export type AuditPanelProps = {
   strictEditsOnly: boolean;
   onStrictEditsOnlyChange: (checked: boolean) => void;
   onRegenerateWithFeedback: () => void;
+  /**
+   * The deep match of the vacancy the CV was generated for.
+   *
+   * It is the AI judgement of the ORIGINAL CV against the posting: the
+   * panel shows it next to the ATS of the generated CV and next to the
+   * deterministic pre-score, because the three numbers measure three
+   * different things.
+   */
+  vacancyMatch?: JobMatch | null;
+  /**
+   * The deterministic pre-score of the posting (keyword overlap of the
+   * title with the CV). No LLM involved: it is the cheap ranking hint.
+   */
+  vacancyPrescore?: number | null;
+  /** The title of the vacancy the CV was generated for. */
+  vacancyJobTitle?: string | null;
 };
+
+/**
+ * One of the three numbers, with what it measures.
+ *
+ * The value can be missing (the deep match was never run, the pre-score
+ * is not available): the tile then shows a dash instead of a number that
+ * would mean nothing.
+ */
+function ScoreTile({
+  label,
+  value,
+  caption,
+}: {
+  label: string;
+  value: number | null | undefined;
+  caption: string;
+}) {
+  return (
+    <div className="rm-box p-4 bg-card text-center flex flex-col items-center justify-center">
+      <span className="font-mono font-bold text-[10px] uppercase text-muted-foreground tracking-wider">
+        {label}
+      </span>
+      <div className="text-4xl font-black font-mono my-1">
+        {value === null || value === undefined ? '—' : `${value} %`}
+      </div>
+      <span className="text-xs text-muted-foreground leading-snug">{caption}</span>
+    </div>
+  );
+}
 
 export function AuditPanel({
   atsStatus,
@@ -37,7 +83,15 @@ export function AuditPanel({
   strictEditsOnly,
   onStrictEditsOnlyChange,
   onRegenerateWithFeedback,
+  vacancyMatch,
+  vacancyPrescore,
+  vacancyJobTitle,
 }: AuditPanelProps) {
+  // The three numbers only exist when the CV was generated for a vacancy:
+  // without one there is nothing to compare the ATS with.
+  const hasVacancy =
+    !!vacancyMatch || (vacancyPrescore !== null && vacancyPrescore !== undefined);
+  const alignment = atsData?.match_alignment;
   return (
     <AnimatePresence>
       {atsStatus !== 'idle' && (
@@ -74,6 +128,40 @@ export function AuditPanel({
 
           {atsStatus === 'success' && atsData && (
             <div className="space-y-10 mt-4">
+              {/* The three numbers — what each one measures */}
+              {hasVacancy && (
+                <div className="rm-box p-6 bg-muted/40 space-y-4">
+                  <div>
+                    <h4 className="font-bold text-lg font-serif flex items-center gap-2 text-foreground">
+                      <Scale className="w-5 h-5" aria-hidden="true" />
+                      Tres números, tres medidas distintas
+                    </h4>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      {vacancyJobTitle
+                        ? `De la vacante «${vacancyJobTitle}». No son el mismo número: cada uno mide algo distinto, así que no se comparan entre sí.`
+                        : 'No son el mismo número: cada uno mide algo distinto, así que no se comparan entre sí.'}
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <ScoreTile
+                      label="Match de la vacante"
+                      value={vacancyMatch?.score}
+                      caption="IA: compara tu CV original con la oferta y te dice las fortalezas y las brechas."
+                    />
+                    <ScoreTile
+                      label="ATS del CV generado"
+                      value={atsData.ats_score}
+                      caption="IA: revisa el PDF nuevo contra la descripción de la vacante."
+                    />
+                    <ScoreTile
+                      label="Pre-score"
+                      value={vacancyPrescore}
+                      caption="Sin IA: coincidencia de palabras clave del título de la oferta con tu CV."
+                    />
+                  </div>
+                </div>
+              )}
+
               {/* Scores Grid */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 {/* ATS Match Score */}
@@ -117,6 +205,60 @@ export function AuditPanel({
                   <span className="text-xs font-bold text-green-800">1 Página &amp; Estructura Limpia</span>
                 </div>
               </div>
+
+              {/* Did the generated CV close the gaps of the match? */}
+              {alignment && (
+                <div className="rm-box p-6 bg-card space-y-4">
+                  <h4 className="font-bold text-lg font-serif flex items-center gap-2 text-foreground">
+                    <CheckCircle2 className="w-5 h-5 text-success" aria-hidden="true" />
+                    ¿El CV generado cerró las brechas del match?
+                  </h4>
+                  <p className="text-xs text-muted-foreground">
+                    Match original: {alignment.match_score} %. La auditoría comparó el
+                    PDF nuevo con cada brecha del match, una por una.
+                  </p>
+                  <div className="grid md:grid-cols-2 gap-6">
+                    <div>
+                      <p className="font-mono font-bold text-xs uppercase tracking-wide text-green-700">
+                        Brechas cerradas ({alignment.gaps_closed.length})
+                      </p>
+                      {alignment.gaps_closed.length > 0 ? (
+                        <ul className="mt-2 space-y-1">
+                          {alignment.gaps_closed.map((gap) => (
+                            <li key={gap} className="text-sm flex gap-2 leading-snug">
+                              <span aria-hidden="true" className="text-success">✓</span>
+                              <span>{gap}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-sm text-muted-foreground italic mt-2">
+                          Ninguna brecha quedó confirmada como cerrada.
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <p className="font-mono font-bold text-xs uppercase tracking-wide text-orange-700">
+                        Brechas todavía abiertas ({alignment.gaps_open.length})
+                      </p>
+                      {alignment.gaps_open.length > 0 ? (
+                        <ul className="mt-2 space-y-1">
+                          {alignment.gaps_open.map((gap) => (
+                            <li key={gap} className="text-sm flex gap-2 leading-snug">
+                              <span aria-hidden="true" className="text-warning">⚠</span>
+                              <span>{gap}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-sm text-muted-foreground italic mt-2">
+                          No quedó ninguna brecha abierta.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Keywords Comparison */}
               <div className="grid md:grid-cols-2 gap-8">

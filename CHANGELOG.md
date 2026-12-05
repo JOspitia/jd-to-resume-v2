@@ -4,6 +4,227 @@ Registro cronológico de cambios por sesión. Cada sesión documenta su
 alcance (qué problemas atacó, qué archivos tocó, qué decisiones se
 tomaron) y un trail de commits para auditoría.
 
+## 2026-12-04 — Sesión "Segunda fuente de vacantes y presupuesto acotado"
+
+**Tipo:** feature + fix.
+
+**Contexto.** Con una sola fuente, la pestaña **Vacantes** se caía: el
+endpoints público de LinkedIn limita por IP y, medido en vivo desde esta
+máquina, ya contestaba **HTTP 429 en 0.33 s**. Encima, el backoff que se
+había agregado (5 s → 15 s → 45 s con 20 s de timeout por intento) daba
+un peor caso de ~66 s **en un solo proveedor**, más allá del timeout del
+navegador (60 s): el usuario veía "No pudimos conectarnos con el
+servidor... timeout" en vez de la causa real. Y el backoff estorbaba la
+degradación que ya existía: el servicio sabe caerse al siguiente
+proveedor y a la cache, pero no puede hacerlo si el proveedor se queda
+dormido 66 s adentro.
+
+**Lo que se cambió:**
+
+1. **Segunda fuente: Computrabajo Colombia**
+   (`backend/adapters/jobs/computrabajo_provider.py`). Se verificó que su
+   `robots.txt` **no bloquea las rutas de listado** (solo las variantes
+   filtradas y ordenadas), así que el listado es accesible. Trae vacantes
+   reales de Cali y el Valle del Cauca con empresa, ubicación, salario,
+   jornada, requisitos y antigüedad. La cadena por defecto ahora es
+   `linkedin_guest,computrabajo` y gana el primero que responde.
+   (elempleo, en cambio, bloquea todo con `Disallow: /`.)
+2. **Presupuesto acotado y failover rápido**: 15 s de timeout por request,
+   un reintento de 2 s y **20 s como máximo por proveedor**. El
+   proveedor falla rápido y el servicio pasa a la siguiente fuente sin
+   esperas largas.
+3. **La fecha exacta**: `posted_at` sale del atributo `<time datetime>`
+   (el día exacto que publica el portal) y el texto relativo queda solo
+   para mostrarlo.
+4. **Buckets de frescura**: las ventanas son 24 h / 3 d / 7 d / 30 d —los
+   que los portales publican— y una ventana pedida se redondea **hacia
+   arriba** al bucket que la cubre, tanto en el pedido como en el filtro
+   local. "Últimas 24 horas" ya no descarta las vacantes del mismo día.
+5. **Pre-score ponderado** al estilo de los matchers ATS deterministas:
+   `keyword_match` 0.40, `skills_coverage` 0.20, `title_match` 0.15 y
+   `criteria_match` 0.25. Un componente que no se puede puntuar
+   contributes `None` y **su peso se redistribuye**: nunca cuenta como
+   cero en silencio.
+6. **Modalidad colombiana**: "Presencial y remoto" es **híbrido**, no
+   "desconocido". Un par excluyente ("remoto o presencial") sigue
+   siendo `unknown`.
+7. **El parser entiende "Ayer"**, que es como los portales colombianos
+   dicen "hace un día": antes esa vacante quedaba sin fecha.
+8. **La acción no se esconde detrás de un fallo**: si el detalle de una
+   vacante no se puede cargar (el proveedor limitó), el panel muestra lo
+   que el listado ya sabía y **mantiene "Recrear CV por oferta"**.
+
+**Verificación:**
+
+- Suite completa del backend: `backend/venv/Scripts/python.exe -m pytest`
+  desde la raíz del repo → **868 passed in 42.56s**.
+- Frontend: `npm run build` → limpio; `npm run lint` → los mismos 8
+  problemas pre-existentes de `main`, ninguno nuevo.
+- Smoke test en vivo contra el backend real:
+  * Cadena por defecto (LinkedIn): **3.09 s**, 10 vacantes, con
+    pre-score (Senior Python Developer 90, Full-Stack Django+React 55,
+    "Hace 2 días").
+  * Solo Computrabajo: **0.75 s**, 20 vacantes de Cali con empresa y
+    antigüedad real ("Hace 10 horas", "Ayer", "Hace 7 días"); el detalle
+    resolvió en 0.46 s con descripción y criterios (salario, tipo de
+    contrato, jornada, requisitos, palabras clave).
+  * Con un 429 en el primer proveedor, la cadena pasó a la segunda
+    fuente en 0.56 s.
+
+---
+
+## 2026-12-05 — Sesión "Google Jobs y agregadores: dos fuentes más"
+
+**Tipo:** feature.
+
+**Contexto.** El usuario pidió no limitarse a LinkedIn sino a las
+plataformas que se usan en Colombia, y preguntó si Google Jobs tendría
+una API.
+
+**Lo que se resolvió verificando en vivo:**
+
+- **Google Jobs no tiene API oficial.** Lo alcanzable es la envoltura de
+  SerpApi (`engine=google_jobs`), que **requiere API key** y cuyo plan
+  gratuito da **250 búsquedas por mes** ( Starter: $25/mes por 1000).
+  JSearch sobre RapidAPI es la alternativa, pero su plan básico cuesta
+  $25/mes con 200 requests. Se implementó SerpApi como proveedor
+  **opt-in**: sin `SERPAPI_API_KEY` no se construye, así que un despliegue
+  sin la key se comporta exactamente como antes.
+- **Torre no sirve sin credencial.** El endpoint público de búsqueda
+  (`search.torre.co/opportunities/_search`) responde **400 "Invalid
+  request"** a todos los cuerpos probados, incluido el que documenta el
+  cliente OSS que se había usado como referencia; la API oficial pide
+  un bearer token. Queda descartada como proveedor sin key.
+- **BuscoTrabajo sí sirve y sin key.** Agrega filtros de país, ciudad,
+  frescura y origen, fecha exacta, y agrupa LinkedIn, Computrabajo,
+  Magneto, elempleo, Torre y Get on Board. Su **cuota de muestra es
+  muy chica**: responde 429 ("Se alcanzó la cuota o capacidad de la
+  muestra gratuita") a las pocas consultas, así que va como último
+  eslabón de la cadena y su 429 se traduce en throttle que hace pasar al
+  siguiente proveedor. Cada vacante conserva el portal de origen y el
+  enlace a la publicación original, como exigen esos portales.
+
+**Cadena por defecto:**
+`linkedin_guest → computrabajo → magneto → getonboard → buscotrabajo`,
+con `serpapi` opt-in por `JOB_SEARCH_PROVIDERS` + `SERPAPI_API_KEY`.
+
+**Verificación:** 78 tests nuevos; **1082 en la suite completa del
+backend**, todos en verde. La cadena por defecto se prueba con los cinco
+proveedores y se prueba que SerpApi no se construye sin la key.
+
+---
+
+## 2026-12-04 — Sesión "Buscar y analizar vacantes"
+
+**Tipo:** feature.
+
+**Contexto.** El proyecto genera CVs a partir de una vacante, pero el
+usuario tenía que **buscar la vacante a mano** y pegarla en el campo de
+texto. Con una búsqueda por cargo y ubicación ("desarrollador de software"
+en "Cali, Valle del Cauca"), las vacantes más recientes aparecen con su
+antigüedad relativa ("Hace 4 minutos", "Hace 10 min", "Hace 1 hora"), y
+esa vacante puede entrar directo al pipeline de generación que ya existía.
+El pedido explícito: cargar el CV, **buscar trabajo**, **filtrar** por
+modalidad y ubicación, ordenar **de mayor a menor match**, y poder
+**recrear el CV por una oferta** pasando los datos de esa vacante al
+generador.
+
+**Lo que se construyó** (rama `feat/job-search`, 6 commits):
+
+1. **Un puerto, no un bot.** `ports/job_search.py` define
+   `JobSearchProvider` (`search` + `get_detail`) y los adapters lo
+   implementan. El proveedor de hoy es
+   `adapters/jobs/linkedin_guest_provider.py`: consulta los endpoints
+   **públicos** de LinkedIn (`/jobs-guest/...`), sin login y sin API key,
+   con `urllib` de la stdlib — cero dependencias nuevas. La alternativa
+   obvia (Playwright autenticado, que el repo ya tenía para perfiles)
+   quedó **fuera a propósito**: es la vía que más rápido termina en una
+   restricción de cuenta.
+2. **Un modelo normalizado.** `domain/job_posting.py` define
+   `JobPosting` (con `age_text`, `posted_at` derivado, `criteria`,
+   `applicants_text`) y `domain/relative_age.py` parsea la antigüedad
+   ("Hace 4 minutos", "2 days ago") a `timedelta`.
+3. **Búsqueda con caché y degradación honesta.** `JobSearchService`
+   guarda los postings **sin filtrar** (cambiar un filtro no cuesta otra
+   request) y, cuando el proveedor rechaza, sirve la entrada vencida
+   marcada `stale` en vez de una lista vacía. Un proveedor que rechaza
+   responde **503** con la causa real: una lista vacía se leería como
+   "no hay vacantes", y eso no sería cierto.
+4. **Filtros deterministas, sin IA.** `domain/job_modality.py`
+   (presencial / remoto / híbrido) y `domain/job_language.py` (es / en)
+   derivan del texto ya parseado. `unknown` es una respuesta válida: una
+   vacante sin modalidad conocida nunca se reporta como "presencial".
+5. **Dos niveles de match.** `domain/job_prescore.py` puntúa el
+   solapamiento de keywords entre el título de la vacante y tu CV:
+   determinista, sin LLM, y por eso barato de aplicar a **toda** la
+   lista — que es lo que hace falta para ordenarla "de mayor a menor
+   match" sin que el costo de tokens escale con el tamaño del resultado.
+   `application/services/job_match_service.py` hace el match profundo con
+   el orquestador LLM ya existente, **a demanda** y solo para la vacante
+   que elegiste: puntaje, resumen, fortalezas, brechas, el nivel de
+   inglés que exige la oferta y una recomendación.
+6. **El texto del CV solo vive en memoria.**
+   `application/services/cv_text_store.py` lo guarda con TTL y tope de
+   entradas: no queda una copia extra de un documento personal en el
+   disco. Si el backend se reinicia, el frontend lo vuelve a subir y la
+   UI lo dice.
+7. **"Recrear CV por oferta" sin tocar `/api/generate`.** La vacante
+   elegida arma el texto de la vacante (puesto, empresa, ubicación,
+   modalidad, idioma, criterios y descripción) y lo pone en el `jd` del
+   formulario, con `target_role` = título del puesto. Es exactamente el
+   `jd` que el usuario habría pegado a mano: el pipeline, el prompt, el
+   YAML y el PDF se comportan igual.
+8. **Búsquedas guardadas y alertas** en SQLite
+   (`application/services/saved_search_store.py`,
+   `backend/output/jobs.sqlite3`), con un **piso de polling** de una hora
+   (`JOB_ALERT_POLL_INTERVAL_SECONDS`) que vive en el servicio y se
+   persiste, así que sobrevive un reinicio del backend. El polling es
+   manual desde la UI, no hay scheduler en background: un hilo de polling
+   en el proceso se duplica con `uvicorn --reload` y es la vía más rápida
+   de agotar el límite por IP.
+9. **La pestaña "Vacantes"** en `ToolApp`, al lado del flujo de
+   generación: CV, filtros, listado con antigüedad y pre-score, detalle
+   de la oferta, match y la acción de recrear el CV. Los errores se
+   muestran con su causa: un 503 ofrece reintento, un `cv_id` expirado
+   pide el CV de nuevo y una respuesta `stale` lo dice.
+
+**El riesgo, asumido y dicho.** Los endpoints públicos de LinkedIn **no son
+una API oficial**: están bloqueados en su `robots.txt` y el acceso
+automatizado está prohibido por su User Agreement. Funcionan, pero es zona
+gris legal y el uso es por cuenta y riesgo de quien lo despliega. Por eso
+el feature no hace login, cachea aggressive, respeta un piso de polling y
+se apaga entero con `JOB_SEARCH_ENABLED=0` (y `JOB_ALERTS_ENABLED=0` para
+las alertas). El README lo dice sin rodeos.
+
+**Un defecto que encontró el propio smoke test.** El match profundo
+pedía el detalle de la vacante al proveedor en cada llamada, sin caché,
+así que la segunda vez fallaba con 429. Ahora el detalle se cachea con el
+mismo TTL del listado y, si el proveedor sigue rechazando, se sirve la
+entrada vencida. El primer match tras una búsqueda fresca todavía puede
+dar 503; el reintento usa la caché.
+
+**Verificación:**
+
+- Suite completa del backend: `backend/venv/Scripts/python.exe -m pytest -q`
+  desde la raíz del repo → **726 passed in 41.17s**.
+- Frontend: `npm run build` → compila limpio; `npm run lint` → los mismos
+  8 problemas que ya había en `main` (refs durante render, `setState` en
+  efecto, fast-refresh), ninguno en los archivos nuevos.
+- Smoke test contra el backend real: `POST /api/jobs/cv` devolvió
+  `cv_id` con 2736 caracteres e idioma `en`; `POST /api/jobs/search` con
+  `sort=match` devolvió 10 vacantes ordenadas por pre-score (Senior Python
+  Developer 100, Senior Java Principal Engineer 50, Full-Stack Django+React
+  40, Junior Forward Deployed AI 17); `POST /api/jobs/match` devolvió
+  puntaje 55 con resumen, fortalezas, brechas, `english_level_required:
+  b2` y recomendación, usando el LLM configurado.
+- Smoke test de las alertas: crear la búsqueda "Dev Cali" → el poll
+  encontró vacantes nuevas reales, entre ellas "Solidity Developer -
+  Remote Work" con **"Hace 55 minutos"** → el segundo poll respondió
+  **429** diciendo exactamente cuándo se puede volver → `.../new` devolvió
+  lo encontrado → el borrado eliminó la búsqueda y sus vacantes vistas.
+
+---
+
 ## 2026-11-28 — Sesión "Documentar el arranque con puertos alternativos"
 
 **Tipo:** docs.

@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, RotateCcw } from 'lucide-react';
+import { ArrowLeft, Briefcase, FileText, RotateCcw } from 'lucide-react';
 
 import { useProfile } from './hooks/useProfile';
 import { useAudit } from './hooks/useAudit';
@@ -8,10 +8,14 @@ import { useGeneration } from './hooks/useGeneration';
 import { useYamlEditor } from './hooks/useYamlEditor';
 import { useRedesign } from './hooks/useRedesign';
 import { useCoverLetter } from './hooks/useCoverLetter';
+import { useJobSearch } from './hooks/useJobSearch';
 import type { Generation } from './hooks/useGeneration';
 import type { YamlEditorOps } from './hooks/useYamlEditor';
 import { apiUrl } from './lib/api';
+import { buildGenerationJobDescription } from './lib/jobsApi';
 import { downloadPdfOrOpen } from './lib/pdf';
+import type { JobPosting, VacancyGenerationContext } from './types/jobs';
+import { buildMatchContext } from './types/jobs';
 
 import { Section } from './components/Section';
 import { DeliverableSwitch } from './components/DeliverableSwitch';
@@ -29,8 +33,14 @@ import { AuditPanel } from './components/AuditPanel';
 import { CoverLetterPanel } from './components/CoverLetterPanel';
 import { PdfPreviewModal } from './components/PdfPreviewModal';
 import { PhotoField } from './components/PhotoField';
+import { VacantesTab } from './components/VacantesTab';
 import { Button } from './components/ui/Button';
 import { ThemeToggle } from './components/ThemeToggle';
+
+/**
+ * The two sections of the tool (spec S7: a new tab in ToolApp).
+ */
+type ToolTab = 'cv' | 'vacantes';
 
 /**
  * ToolApp — T2 of the UX refactor (specs S1-S12).
@@ -43,6 +53,7 @@ import { ThemeToggle } from './components/ThemeToggle';
  * reset) lives in the ResultsPanel where it is contextually relevant.
  *
  * Layout order:
+ *   0. TABS             — "Generar CV" (this flow) | "Vacantes" (search)
  *   1. PERFIL            — ProfileSelector
  *   2. TU CV             — CvUploader
  *   3. LA VACANTE        — JobContext
@@ -75,8 +86,34 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
     generation.setStatus('error');
   }, []);
 
-  const audit = useAudit(profile, handleMissingFile);
-  const generation = useGeneration({ profile, audit, yamlOpsRef });
+  /**
+   * The two sections of the tool (spec S7).
+   *
+   * The "Vacantes" tab is the vacancy search; it lives next to the
+   * generation flow, not inside it. The state of the search lives here
+   * (and not inside the tab component) so switching to the generation
+   * tab and coming back does not lose the uploaded CV.
+   */
+  const [tab, setTab] = useState<ToolTab>('cv');
+  const jobs = useJobSearch();
+
+  /**
+   * The vacancy the generation came from.
+   *
+   * It holds the deep match (AI, against the original CV) and the
+   * pre-score (deterministic, keyword overlap). The audit panel shows
+   * them next to the ATS of the generated CV — three numbers, three
+   * different measures — and the match gaps travel to the backend so
+   * the auditor can check whether the generated CV closed them.
+   */
+  const [vacancyContext, setVacancyContext] = useState<VacancyGenerationContext | null>(
+    null,
+  );
+  /** What the backend receives as `match_context` (null without a match). */
+  const matchContext = buildMatchContext(vacancyContext);
+
+  const audit = useAudit(profile, handleMissingFile, matchContext);
+  const generation = useGeneration({ profile, audit, yamlOpsRef, matchContext });
   generationRef.current = generation;
   const yamlEditor = useYamlEditor({ profile, generation, audit });
   yamlOpsRef.current = yamlEditor.ops;
@@ -87,6 +124,61 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
   const coverLetter = useCoverLetter({ profile });
 
   const isCoverLetter = profile.deliverable === 'cover_letter';
+
+  /**
+   * "Recrear CV por oferta" (spec S11).
+   *
+   * The chosen posting travels to the generation flow as the very same
+   * `jd` and `target_role` the user would have typed by hand: the
+   * `/api/generate` contract does not change at all, only what fills it.
+   *
+   * Two things travel with it:
+   *   * the CV the user already uploaded in this tab — the generator
+   *     must not ask for it a second time (the user asked for exactly
+   *     that), and
+   *   * the match of the vacancy, so the audit can cross the gaps of
+   *     the match against the generated CV.
+   */
+  const handleRecreateCv = useCallback(
+    (posting: JobPosting, notes: string) => {
+      profile.setJd(buildGenerationJobDescription(posting));
+      profile.setTargetRole(posting.title);
+      // The notes the user wrote for this vacancy travel as the extra
+      // instructions of the generator: they are facts the user provided,
+      // and the field is visible in "Opciones avanzadas" so the user can
+      // review or edit them before generating.
+      profile.setCustomPrompt(notes.trim());
+      // The vacancy pane has to be the visible one: the "Requerimientos"
+      // mode would hide the description we just filled.
+      profile.setStep2Mode('jd');
+      // The CV the user already uploaded in this tab: when the
+      // generator has none, it takes this one instead of asking again.
+      // When the generator already has a file, that one stays: it was
+      // the user's explicit choice in the other tab.
+      if (!profile.file && jobs.cvFile) {
+        profile.setFile(jobs.cvFile);
+      }
+      // The vacancy the generation comes from: its match (AI) and its
+      // pre-score (deterministic) travel with the flow so the audit
+      // panel can show the three numbers and the auditor can cross the
+      // gaps of the match against the generated CV.
+      const prescore =
+        posting.prescore?.score ??
+        jobs.postings.find((item) => item.id === posting.id)?.prescore?.score ??
+        null;
+      const match =
+        jobs.match && jobs.match.job_id === posting.id ? jobs.match : null;
+      setVacancyContext({
+        job_id: posting.id,
+        job_title: posting.title,
+        match,
+        prescore,
+      });
+      setTab('cv');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [profile, jobs],
+  );
 
   /**
    * The PDF preview modal.
@@ -147,12 +239,16 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
     yamlEditor.resetYamlEditor();
     redesign.closePanel();
     coverLetter.reset();
+    // The vacancy search is a flow of its own: it is cleared too.
+    jobs.reset();
+    // And so is the vacancy the generation came from.
+    setVacancyContext(null);
     try {
       await fetch(apiUrl('/api/clear-cache'), { method: 'POST' });
     } catch (e) {
       console.error('No se pudo limpiar la caché del backend:', e);
     }
-  }, [profile, generation, audit, yamlEditor, redesign, coverLetter]);
+  }, [profile, generation, audit, yamlEditor, redesign, coverLetter, jobs]);
 
   return (
     <div className="min-h-screen text-foreground flex flex-col items-center pt-10 pb-44 px-4 md:px-8 selection:bg-primary selection:text-primary-foreground relative">
@@ -196,14 +292,62 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
           </span>
         </h1>
         <p className="text-sm md:text-base text-muted-foreground mt-2">
-          {isCoverLetter
-            ? 'Subí tu CV, elegí el perfil, pegá la vacante — redactamos una carta de presentación lista para copiar o para descargar en PDF.'
-            : 'Subí tu CV, elegí el perfil, pegá la vacante — generamos un PDF adaptado en minutos.'}
+          {tab === 'vacantes'
+            ? 'Buscá vacantes recientes, compáralas con tu CV y recreá tu CV para la que te interesa.'
+            : isCoverLetter
+              ? 'Subí tu CV, elegí el perfil, pegá la vacante — redactamos una carta de presentación lista para copiar o para descargar en PDF.'
+              : 'Subí tu CV, elegí el perfil, pegá la vacante — generamos un PDF adaptado en minutos.'}
         </p>
       </motion.header>
 
+      {/* Tabs — the generation flow and the vacancy search (spec S7) */}
+      <div className="w-full max-w-5xl z-10 mb-6">
+        <div
+          className="flex gap-1 bg-muted p-0.5 border-2 border-border w-full sm:w-auto"
+          role="tablist"
+          aria-label="Secciones de la herramienta"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'cv'}
+            onClick={() => setTab('cv')}
+            className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-bold transition-all ${
+              tab === 'cv'
+                ? 'bg-foreground text-background'
+                : 'text-muted-foreground hover:bg-muted'
+            }`}
+          >
+            <FileText className="w-4 h-4" aria-hidden="true" />
+            Generar CV
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'vacantes'}
+            onClick={() => setTab('vacantes')}
+            className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-bold transition-all ${
+              tab === 'vacantes'
+                ? 'bg-foreground text-background'
+                : 'text-muted-foreground hover:bg-muted'
+            }`}
+          >
+            <Briefcase className="w-4 h-4" aria-hidden="true" />
+            Vacantes
+          </button>
+        </div>
+      </div>
+
       {/* Main flow — numbered sections */}
       <div className="w-full max-w-5xl space-y-6 z-10">
+        {tab === 'vacantes' ? (
+          <VacantesTab
+            jobs={jobs}
+            onRecreateCv={handleRecreateCv}
+            generatorCvName={profile.file?.name ?? null}
+          />
+        ) : (
+          <>
         {/* Deliverable switch — not a numbered step: it decides what the
             rest of the flow produces, so it sits above the steps. */}
         <DeliverableSwitch
@@ -354,6 +498,7 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
               auditScores={generation.auditScores}
               translationMeta={generation.translationMeta}
               scoreHistory={audit.scoreHistory}
+              pdfDisplayName={generation.displayName}
               onReopenYamlEditor={yamlEditor.handleReopenYamlEditor}
               onOpenRedesign={redesign.openPanel}
               redesignPanel={
@@ -370,21 +515,23 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
                   />
                 ) : null
               }
-              onAudit={() => audit.handleValidateATS()}
+              onAudit={() => void generation.auditGeneratedPdf()}
               onTranslate={() => {
                 generation.setForceTranslateToEnglish(true);
                 generation.handleGenerate();
               }}
               onReset={handleResetProcess}
-              onPreviewPdf={() =>
+              onPreviewPdf={(filename) =>
                 openPdfPreview(
                   generation.downloadUrl,
-                  'Tailored_Resume.pdf',
-                  'Tu CV adaptado',
+                  filename,
+                  generation.displayName
+                    ? `Tu CV adaptado · ${filename}`
+                    : 'Tu CV adaptado',
                 )
               }
-              onDownloadPdf={() =>
-                void downloadPdfFile(generation.downloadUrl, 'Tailored_Resume.pdf')
+              onDownloadPdf={(filename) =>
+                void downloadPdfFile(generation.downloadUrl, filename)
               }
             />
 
@@ -420,48 +567,57 @@ export default function ToolApp({ onBack }: { onBack: () => void }) {
               strictEditsOnly={profile.strictEditsOnly}
               onStrictEditsOnlyChange={profile.setStrictEditsOnly}
               onRegenerateWithFeedback={generation.handleRegenerateWithFeedback}
+              vacancyMatch={vacancyContext?.match ?? null}
+              vacancyPrescore={vacancyContext?.prescore ?? null}
+              vacancyJobTitle={vacancyContext?.job_title ?? null}
             />
+          </>
+        )}
           </>
         )}
       </div>
 
-      {/* Sticky bottom — only the primary CTA lives here (spec S7, S8) */}
-      <ActionBar
-        status={isCoverLetter ? coverLetter.status : generation.status}
-        elapsedSeconds={
-          isCoverLetter ? coverLetter.elapsedSeconds : generation.elapsedSeconds
-        }
-        hasFile={!!profile.file}
-        onGenerate={
-          isCoverLetter
-            ? () => coverLetter.handleGenerate()
-            : generation.handleGenerate
-        }
-        ctaLabel={
-          isCoverLetter
-            ? 'Generar carta de presentación'
-            : profile.translateOnly
-              ? 'Traducir mi CV al inglés'
-              : 'Generar CV'
-        }
-        ctaBusyLabel={
-          isCoverLetter
-            ? 'Generando la carta'
-            : profile.translateOnly
-              ? 'Traduciendo el CV'
-              : 'Generando CV'
-        }
-        ctaEmptyLabel={
-          isCoverLetter ? 'Subí un CV para empezar' : 'Subí un CV para empezar'
-        }
-        ctaAriaLabel={
-          isCoverLetter
-            ? 'Generar carta de presentación a partir del CV'
-            : profile.translateOnly
-              ? 'Traducir el CV al inglés sin adaptarlo a la vacante'
-              : 'Generar CV adaptado'
-        }
-      />
+      {/* Sticky bottom — only the primary CTA lives here (spec S7, S8).
+          It belongs to the generation flow: the "Vacantes" tab has its
+          own CTA ("Buscar trabajo") inside the form. */}
+      {tab === 'cv' && (
+        <ActionBar
+          status={isCoverLetter ? coverLetter.status : generation.status}
+          elapsedSeconds={
+            isCoverLetter ? coverLetter.elapsedSeconds : generation.elapsedSeconds
+          }
+          hasFile={!!profile.file}
+          onGenerate={
+            isCoverLetter
+              ? () => coverLetter.handleGenerate()
+              : generation.handleGenerate
+          }
+          ctaLabel={
+            isCoverLetter
+              ? 'Generar carta de presentación'
+              : profile.translateOnly
+                ? 'Traducir mi CV al inglés'
+                : 'Generar CV'
+          }
+          ctaBusyLabel={
+            isCoverLetter
+              ? 'Generando la carta'
+              : profile.translateOnly
+                ? 'Traduciendo el CV'
+                : 'Generando CV'
+          }
+          ctaEmptyLabel={
+            isCoverLetter ? 'Subí un CV para empezar' : 'Subí un CV para empezar'
+          }
+          ctaAriaLabel={
+            isCoverLetter
+              ? 'Generar carta de presentación a partir del CV'
+              : profile.translateOnly
+                ? 'Traducir el CV al inglés sin adaptarlo a la vacante'
+                : 'Generar CV adaptado'
+          }
+        />
+      )}
 
       {/* PDF preview — over the app, never replacing it. */}
       {pdfPreview && (

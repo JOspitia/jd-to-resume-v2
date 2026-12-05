@@ -43,6 +43,12 @@ type AuditScores = {
   match_level?: string;
 } | null;
 
+/**
+ * The name used when the generated PDF has no name of its own (the
+ * backend always sends one, but a restored session may not).
+ */
+const DEFAULT_PDF_FILENAME = 'Tailored_Resume.pdf';
+
 export type ResultsPanelProps = {
   status: 'idle' | 'generating' | 'success' | 'error';
   hasYamlSnapshot: boolean;
@@ -53,6 +59,12 @@ export type ResultsPanelProps = {
   scoreHistory: ScoreEntry[];
   onReopenYamlEditor: () => void;
   onOpenRedesign: () => void;
+  /**
+   * The name the user sees for the PDF: the uploaded CV keeps its own
+   * name (the file on disk keeps the generated one). It is the name of
+   * the preview and the name of the download.
+   */
+  pdfDisplayName?: string | null;
   /** The redesign panel, rendered under the download group when open. */
   redesignPanel?: ReactNode;
   onAudit: () => void;
@@ -66,9 +78,9 @@ export type ResultsPanelProps = {
    * a reloaded app (landing page, empty form). The modal keeps the app
    * alive next to the PDF.
    */
-  onPreviewPdf: () => void;
+  onPreviewPdf: (filename: string) => void;
   /** Saves the PDF to disk without navigating away from the app. */
-  onDownloadPdf: () => void;
+  onDownloadPdf: (filename: string) => void;
 };
 
 export function ResultsPanel({
@@ -82,12 +94,16 @@ export function ResultsPanel({
   onReopenYamlEditor,
   onOpenRedesign,
   redesignPanel,
+  pdfDisplayName,
   onAudit,
   onTranslate,
   onReset,
   onPreviewPdf,
   onDownloadPdf,
 }: ResultsPanelProps) {
+  // The name the user sees: the uploaded CV keeps its own name.
+  const fileName = pdfDisplayName || DEFAULT_PDF_FILENAME;
+
   return (
     <AnimatePresence mode="popLayout">
       {status === 'success' && (
@@ -106,6 +122,11 @@ export function ResultsPanel({
               <p className="text-sm md:text-base text-muted-foreground">
                 Tu PDF adaptado y ATS-friendly está listo para revisar.
               </p>
+              {pdfDisplayName && (
+                <p className="text-xs font-mono uppercase tracking-wide text-muted-foreground mt-1">
+                  Archivo: {pdfDisplayName}
+                </p>
+              )}
             </div>
           </div>
 
@@ -128,7 +149,7 @@ export function ResultsPanel({
               the file without navigating. */}
           <div className="grid grid-cols-2 gap-3">
             <Button
-              onClick={onPreviewPdf}
+              onClick={() => onPreviewPdf(fileName)}
               variant="outline"
               size="md"
               aria-label="Previsualizar el PDF generado"
@@ -136,7 +157,7 @@ export function ResultsPanel({
               <Eye className="w-4 h-4" aria-hidden="true" /> Preview
             </Button>
             <Button
-              onClick={onDownloadPdf}
+              onClick={() => onDownloadPdf(fileName)}
               variant="secondary"
               size="md"
               aria-label="Descargar el PDF generado"

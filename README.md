@@ -275,6 +275,115 @@ Si el modelo devuelve algo ilegible (no es JSON, o le falta un campo), el endpoi
 
 ---
 
+## Vacantes: buscar y analizar ofertas recientes
+
+La pestaña **Vacantes** de `ToolApp` es el paso previo a generar el CV: en vez de pegar a mano la descripción de una oferta, se buscan las vacantes publicadas recientemente, se comparan con tu CV y la que elijas entra al flujo de generación que ya existía.
+
+**Qué hace**
+
+- Busca vacantes por cargo y ubicación, con su **antigüedad relativa** ("Hace 4 minutos", "Hace 50 minutos", "Hace 4 horas") y ordenadas de más recientes a más antiguas.
+- Filtra por **frescura**, **idioma** y **modalidad** (presencial / remoto / híbrido).
+- Compara cada resultado con tu CV y los ordena de **mayor a menor match**.
+- Explica el match de la vacante que elegiste: puntaje, fortalezas, brechas y el nivel de inglés que exige la oferta.
+- **Recrea el CV por esa vacante** con un clic, en el flujo de generación de siempre.
+- Guarda búsquedas y te avisa de las vacantes nuevas que aparecen.
+
+No hace login en ninguna plataforma y no necesita API key.
+
+### Cómo se usa
+
+1. **Subís tu CV** (sección 1, *TU CV PARA COMPARAR*). El PDF se lee en el servidor; de él queda **solo el texto, en memoria**, con expiración. El backend devuelve un `cv_id` y el frontend lo usa para el match.
+2. **Buscás** (sección 2): escribís un cargo (por ejemplo "desarrollador de software"), opcionalmente una ubicación ("Cali, Valle del Cauca"), ajustás los filtros y tocás **Buscar trabajo**.
+3. **Elegís** una tarjeta del listado (sección 3): el backend trae la oferta completa (descripción, criterios y solicitantes).
+4. **Analizás el match** (sección 5, botón *Analizar match con mi CV*): una sola llamada al LLM, y solo para la vacante que elegiste.
+5. **Recreás el CV por oferta** (botón *Recrear CV por oferta*): la vacante viaja al formulario de generación y el flujo sigue igual que siempre.
+
+### Los filtros
+
+| Filtro | Valores | Qué hace |
+|---|---|---|
+| **Cargo** | texto libre | Se envía como `keywords` a la búsqueda. |
+| **Ubicación** | texto libre | Ciudad, región o país. |
+| **Frescura** | Cualquier fecha · Últimas 24 horas · Últimos 3 días · Última semana · Último mes | Ventana en segundos (`freshness_seconds`), redondeada hacia arriba al bucket que el portal publica. |
+| **Idioma** | Cualquier idioma · Español · Inglés | Filtra por el idioma detectado de la vacante. |
+| **Modalidad** | Cualquier modalidad · Remoto · Presencial · Híbrido | Filtra por la modalidad detectada (título, ubicación, descripción y criterios). |
+| **Orden** | Más recientes primero · Mayor match primero | `sort=recent` o `sort=match`. |
+
+La modalidad y el idioma se **derivan del texto ya parseado** de la oferta: cuando la vacante no lo dice, el valor es `unknown`, que nunca se convierte en "presencial" ni en un idioma concreto. Una vacante sin fecha conocida tampoco se descarta por frescura —fecha desconocida no es fecha vieja— pero se ordena última.
+
+### Los dos niveles de match
+
+| | Pre-score (en la lista) | Match profundo (de una vacante) |
+|---|---|---|
+| **Qué es** | Solapamiento de keywords entre el título de la vacante y tu CV. | Lectura completa de la oferta contra tu CV, hecha por el LLM. |
+| **Cómo se calcula** | Determinista, en el backend, sin LLM. | Una llamada al orquestador LLM, a demanda. |
+| **Cuándo corre** | En cada búsqueda con `cv_id`. | Solo cuando tocás *Analizar match con mi CV*. |
+| **Qué devuelve** | `score` (0-100) + `matched_keywords` + `missing_keywords`. | `score`, `summary`, `strengths[]`, `gaps[]`, `english_level_required` y `recommendation`. |
+
+El pre-score existe porque ordenar "de mayor a menor match" exige un puntaje para **toda** la lista, y una llamada al LLM por vacante no escala: el costo de tokens no crece con el tamaño del resultado. Es una **pista de ranking**, no un juicio; el match profundo es lo que explica el encaje. Y como el pre-score se calcula **después** de la caché, ordenar por match no le cuesta una request extra al proveedor.
+
+El nivel de inglés que exige la vacante (`none` · `b1` · `b2` · `c1` · `c2` · `unknown`) lo devuelve el match profundo: es lo que dice la oferta, no una estimación del backend.
+
+### "Recrear CV por oferta"
+
+El botón **Recrear CV por oferta** (en el detalle de la vacante) arma el texto de la vacante —puesto, empresa, ubicación, modalidad, idioma, criterios y descripción— y lo pone en el campo `jd` del formulario de generación, con `target_role` = el título del puesto. Después cambia a la pestaña del CV.
+
+**El contrato de `/api/generate` no cambia**: es exactamente el mismo `jd` que habrías pegado a mano, así que el pipeline, el prompt, el YAML y el PDF se comportan igual. Lo que cambia es de dónde sale el texto.
+
+### Búsquedas guardadas y el piso de polling
+
+- **Guardar**: escribís un nombre y tocás **Guardar búsqueda**. La búsqueda (cargo, ubicación, frescura, idioma, modalidad y el `cv_id` con el que se guardó) queda en SQLite, en `backend/output/jobs.sqlite3`.
+- **Abrir**: el botón *Abrir* recarga los filtros de una búsqueda guardada en el formulario.
+- **Avisar**: el botón **Buscar nuevas** consulta la fuente y muestra las vacantes que **no se habían visto** antes. Lo que se vio queda anotado con su título, empresa, ubicación, antigüedad y link, para poder mostrar lo nuevo sin pedirle el detalle a la fuente.
+- **Borrar**: el botón *Borrar* elimina la búsqueda y las vacantes vistas.
+
+**El piso de polling.** La fuente de vacantes limita por IP, y el polling es lo que más rápido agota ese límite. Por eso una búsqueda guardada **se consulta como máximo una vez por hora** (`JOB_ALERT_POLL_INTERVAL_SECONDS`, 3600 s por defecto). El piso vive en el servicio de alertas y el momento de la última consulta se persiste en SQLite, así que **sobrevive un reinicio del backend**: un piso que se olvidara al reiniciar golpearía justo a la fuente que está limitando. Un proveedor que rechaza igual consume el piso —el piso protege al proveedor, no premia el fallo—.
+
+Si se consulta antes de que pase el piso, la API responde **HTTP 429** diciendo exactamente cuándo se puede volver a consultar, y la UI lo muestra.
+
+**No hay scheduler en background.** El polling es manual, desde el botón *Buscar nuevas*. `poll_all()` existe en el servicio, pero no se expone por HTTP: un hilo de polling dentro del proceso del backend se duplica con `uvicorn --reload` y es la vía más rápida de agotar el límite por IP.
+
+### Variables de entorno de la feature
+
+| Variable | Default | Qué hace |
+|---|---|---|
+| `JOB_SEARCH_ENABLED` | `1` | `0` apaga la búsqueda de vacantes: no se registra ningún proveedor y la búsqueda responde **503** con la causa real. |
+| `JOB_SEARCH_PROVIDERS` | `linkedin_guest,computrabajo,magneto,getonboard,buscotrabajo` | Cadena de proveedores separados por comas, en orden de consulta: el primero que responde gana. Los nombres desconocidos se ignoran, así que un typo no tumba el endpoint. `serpapi` se agrega solo si hay `SERPAPI_API_KEY`. |
+| `JOBS_CACHE_TTL_SECONDS` | `300` | TTL de la caché de resultados y de detalles, en segundos. |
+| `JOB_ALERTS_ENABLED` | `1` | `0` apaga el polling de las alertas de vacantes nuevas. |
+| `JOB_ALERT_POLL_INTERVAL_SECONDS` | `3600` | Piso del polling: segundos mínimos entre dos consultas de la misma búsqueda guardada. |
+
+### De dónde salen los datos (y qué límites tienen)
+
+Hay **seis fuentes**, y el orden importa: la primera que responde gana.
+
+**1. LinkedIn, por sus endpoints públicos** (`/jobs-guest/...`), los mismos que usa el sitio sin iniciar sesión. **No son una API oficial**: no hay contrato, no hay soporte y LinkedIn los bloquea en su `robots.txt` y prohíbe el acceso automatizado en su User Agreement. Conviene decirlo claro: el uso es por cuenta y riesgo de quien lo despliega, y el feature está pensado para uso personal y de bajo volumen. Además **limita por IP**: con unas pocas requests seguidas ya responde 429.
+
+**2. Computrabajo Colombia** (`co.computrabajo.com`), que es la fuente local de verdad: vacantes de Cali y el Valle del Cauca con empresa, ubicación, salario, jornada, requisitos y antigüedad. Su `robots.txt` **no bloquea las rutas de listado** (solo las variantes filtradas y ordenadas), así que el listado es accesible.
+
+**3. Magneto365**, uno de los portales más grandes de Colombia: su `robots.txt` permite el listado y su paginación, y es el único que publica empresa, **tipo de contrato** (`termino_fijo`, `obra_o_labor`…) y **rango salarial en COP**. No publica la fecha en el HTML, así que sus vacantes se ordenan de últimas.
+
+**4. Get on Board**, feed XML sin clave con vacantes LATAM y fecha exacta. No se puede filtrar en el servidor: el proveedor filtra del lado del cliente por cargo y ubicación.
+
+**5. BuscoTrabajo**, agregador sin clave que reúne LinkedIn, Computrabajo, Magneto, elempleo, Torre y Get on Board, con filtros de país, ciudad, frescura y origen. Su cuota de muestra es muy chica (responde 429 a las pocas consultas), así que es el último eslabón de la cadena. Cada vacante conserva el portal de origen y el enlace a la publicación original, como esos portales exigen.
+
+**6. SerpApi (Google Jobs)**, **opt-in**: requiere `SERPAPI_API_KEY` y su plan gratuito da 250 búsquedas por mes. Google Jobs no tiene API oficial; esta es la envoltura de SerpApi. Se activa con `JOB_SEARCH_PROVIDERS=serpapi`.
+
+**El presupuesto de cada proveedor es corto y explícito**: 15 s de timeout por request, un reintento de 2 s y 20 s por proveedor como máximo. No hay esperas largas: cuando una fuente limita, el backend **pasa a la siguiente de inmediato** y, si todas fallan, sirve la entrada vencida de la caché marcada con `meta.stale`. Un 429 nunca se convierte en una lista vacía, porque una lista vacía se leería como "no hay vacantes" y eso no sería cierto.
+
+Lo que sí hace el feature para no portarse mal:
+
+- **Sin login y sin API key**: no se tocan credenciales de ninguna cuenta.
+- **Cache agresiva**: los resultados y los detalles se guardan con TTL, así que cambiar un filtro o abrir la misma vacante dos veces no cuesta una request.
+- **Piso de polling**: una búsqueda guardada se consulta como máximo una vez por hora.
+- **Se puede apagar**: `JOB_SEARCH_ENABLED=0` desactiva la búsqueda sin tocar código.
+
+### La frescura se mide en los buckets que los portales publican
+
+Un portal no publica "publicada hace 47 minutos": publica una **fecha** y una antigüedad gruesa. Por eso las ventanas del buscador son **24 horas, 3 días, 7 días y 30 días**, y una ventana pedida se **redondea hacia arriba** al bucket más pequeño que la cubre, tanto en el pedido al portal como en el filtro local. Así "últimas 24 horas" significa lo mismo en los dos lados, y una vacante publicada hoy no se descarta por un corte de horas.
+
+---
+
 ## Traducción fiel del CV al inglés
 
 Hay **dos** traducciones en la app y no son lo mismo:
@@ -447,6 +556,12 @@ En el frontend, si `autoValidateATS` está activo, después de generar se llama 
 - Pasos reportados: `Validating Input` (10) → `Extracting Text from Resume` (20) → opcional `Extrayendo datos del perfil de LinkedIn…` (35) → `Analyzing with AI Model` (50) → `Generating Tailored Resume Content` (75) → `Formatting Professional PDF` (90) → `Finished` (100, con `download_url`).
 - Timer en segundos en la UI hasta 60 s.
 
+### 8. Vacantes: buscar, filtrar y analizar ofertas recientes
+- **Pestaña "Vacantes"** en `ToolApp`: búsqueda por cargo y ubicación con antigüedad relativa ("Hace 4 minutos"), filtros de frescura, idioma y modalidad, y orden por *Más recientes primero* o *Mayor match primero*.
+- **Dos niveles de match**: un pre-score determinista (solapamiento de keywords, sin LLM) para ordenar toda la lista, y un match profundo con el orquestador LLM a demanda sobre la vacante elegida (puntaje, resumen, fortalezas, brechas, nivel de inglés exigido y recomendación).
+- **"Recrear CV por oferta"** lleva la vacante elegida al flujo de generación existente: arma el `jd` y el `target_role`, y el contrato de `/api/generate` no cambia.
+- **Búsquedas guardadas y alertas** en SQLite, con un piso de polling (una hora por defecto) porque el proveedor limita por IP. Ver [Vacantes](#vacantes-buscar-y-analizar-ofertas-recientes).
+
 ---
 
 ## Arquitectura
@@ -517,6 +632,15 @@ Resumen de lo que pasa cuando presionas **Generar**:
 | `GET` | `/api/download/{filename}` | Sirve el PDF desde `backend/output/`. |
 | `GET` | `/api/design-options` | Catálogo de plantillas y paletas de acento (`themes`, `palettes`, `default_theme`, `default_palette`). Es la fuente de verdad del frontend: los swatches muestran el hex exacto que va a salir en el PDF. |
 | `POST` | `/api/clear-cache` | Borra todos los PDFs de `output/`. Devuelve `{deleted_files: N}`. |
+| `POST` | `/api/jobs/search` | Busca vacantes. Acepta JSON: `keywords` (requerido), `location`, `freshness_seconds` (>0), `start` (>=0, paginación), `language` (`any` \| `es` \| `en`), `modality` (`any` \| `remote` \| `onsite` \| `hybrid`), `cv_id` (el CV subido con `POST /api/jobs/cv`) y `sort` (`recent` \| `match`). Devuelve `{"postings": [...], "meta": {"source", "cached", "stale", "count"}}`; con `cv_id`, cada posting trae su `prescore` (`score`, `matched_keywords`, `missing_keywords`). `sort=match` exige `cv_id` (**422** sin él). Un proveedor que rechaza responde **503** con la causa real, o sirve la entrada vencida de la caché marcada con `meta.stale`. |
+| `GET` | `/api/jobs/{job_id}` | La vacante completa: descripción, criterios (seniority, tipo de empleo, sectores) y solicitantes. **404** si ningún proveedor la tiene, **503** si el proveedor rechaza. |
+| `POST` | `/api/jobs/cv` | Sube el PDF contra el que se compara el match (`multipart/form-data`, campo `file`). El PDF se borra del disco tras extraerlo: solo queda el texto en memoria, con TTL. Devuelve `{"cv_id", "characters", "language"}`. **422** si el PDF no tiene texto extraíble. |
+| `POST` | `/api/jobs/match` | Match profundo (LLM) de **una** vacante contra el CV. Acepta `{"cv_id", "job_id"}`; devuelve `{"job_id", "score", "summary", "strengths", "gaps", "english_level_required", "recommendation"}`. **404** si el `cv_id` expiró o la vacante no existe, **502** si el LLM no devuelve un match usable, **503** si el proveedor rechaza. |
+| `GET` | `/api/jobs/saved-searches` | Las búsquedas guardadas: `{"saved_searches": [...]}` con su `new_count` (vacantes nuevas del último poll). |
+| `POST` | `/api/jobs/saved-searches` | Guarda la búsqueda actual. Acepta `name` y `keywords` (requeridos) y, opcional, `location`, `freshness_seconds`, `language`, `modality`, `cv_id` y `alerts_enabled` (default `true`). |
+| `DELETE` | `/api/jobs/saved-searches/{id}` | Borra la búsqueda guardada y las vacantes que había visto. Devuelve `{"saved_search_id", "deleted"}`; **404** si no existe. |
+| `POST` | `/api/jobs/saved-searches/{id}/poll` | Consulta la fuente **ahora** y devuelve las vacantes que no se habían visto: `{"saved_search_id", "new_postings", "count", "polled", "next_poll_at"}`. **429** si la búsqueda se consultó hace menos que el piso (el `detail` dice cuándo se puede volver), **503** si las alertas están apagadas o el proveedor rechaza. |
+| `GET` | `/api/jobs/saved-searches/{id}/new` | Lo que encontró el último poll, sin volver a consultar la fuente: `{"saved_search_id", "new_postings", "count"}`. |
 
 ---
 
@@ -530,7 +654,28 @@ jd-to-resume/
 │   ├── design_palettes.py       # Paletas de acento + contraste WCAG + variables CSS
 │   ├── requirements.txt         # 15 deps (ver sección)
 │   ├── .env                     # Config local (gitignored)
-│   └── output/                  # PDFs generados por timestamp
+│   ├── output/                  # PDFs generados por timestamp + jobs.sqlite3
+│   ├── adapters/jobs/
+│   │   ├── factory.py           # Cadena de proveedores (JOB_SEARCH_PROVIDERS)
+│   │   └── linkedin_guest_provider.py  # Búsqueda y detalle de vacantes sin login (stdlib)
+│   ├── application/services/
+│   │   ├── job_search_service.py    # Proveedores + caché + filtros + orden
+│   │   ├── job_match_service.py     # Match profundo (LLM) de una vacante
+│   │   ├── job_alert_service.py     # Polling con piso + vacantes nuevas
+│   │   ├── saved_search_store.py    # Búsquedas guardadas (SQLite)
+│   │   └── cv_text_store.py         # Texto del CV, solo en memoria
+│   ├── domain/
+│   │   ├── job_posting.py       # Entidad JobPosting + errores de búsqueda
+│   │   ├── job_prescore.py      # Pre-score determinista contra el CV
+│   │   ├── job_match.py         # Entidad del match profundo
+│   │   ├── job_match_prompts.py # Prompt del match profundo
+│   │   ├── job_language.py      # Idioma detectado de la vacante
+│   │   ├── job_modality.py      # Modalidad detectada (remoto/presencial/híbrido)
+│   │   ├── job_saved_search.py  # Entidad de búsqueda guardada
+│   │   └── relative_age.py      # Parser de antigüedad relativa ("Hace 4 minutos")
+│   ├── ports/job_search.py      # Puerto JobSearchProvider
+│   ├── routes/jobs_router.py    # Endpoints /api/jobs/*
+│   └── schemas/job_models.py    # Modelos HTTP de vacantes
 ├── frontend/
 │   ├── index.html               # <title>Resume Matcher AI</title>, fuentes Google
 │   ├── src/
@@ -543,13 +688,23 @@ jd-to-resume/
 │   │   ├── components/
 │   │   │   ├── AdvancedOptions.tsx  # Plantilla + color de acento + opciones extra
 │   │   │   ├── RedesignPanel.tsx    # Cambiar plantilla/color sin tocar el texto
-│   │   │   └── ResultsPanel.tsx     # Tarjeta de resultado (preview, descarga, rediseño…)
+│   │   │   ├── ResultsPanel.tsx     # Tarjeta de resultado (preview, descarga, rediseño…)
+│   │   │   ├── VacantesTab.tsx      # Pestaña "Vacantes"
+│   │   │   ├── VacantesForm.tsx     # Filtros + guardar búsqueda
+│   │   │   ├── VacantesList.tsx     # Listado + bloque de vacantes nuevas
+│   │   │   ├── VacantesCard.tsx     # Tarjeta de una vacante
+│   │   │   ├── VacantesDetail.tsx   # Detalle + match + "Recrear CV por oferta"
+│   │   │   ├── VacantesMatch.tsx    # Resultado del match profundo
+│   │   │   └── VacantesMessage.tsx  # Mensajes de estado de la pestaña
 │   │   ├── hooks/
 │   │   │   ├── useRedesign.ts       # Re-renderiza el YAML actual, sin LLM
-│   │   │   └── useGeneration.ts     # Pipeline SSE + FormData
+│   │   │   ├── useGeneration.ts     # Pipeline SSE + FormData
+│   │   │   └── useJobSearch.ts      # Estado de la búsqueda de vacantes
 │   │   ├── lib/
 │   │   │   ├── designOptions.ts     # Catálogo de plantillas y paletas (compartido)
-│   │   │   └── renderFromYaml.ts    # POST a /api/render-from-yaml (compartido)
+│   │   │   ├── renderFromYaml.ts    # POST a /api/render-from-yaml (compartido)
+│   │   │   └── jobsApi.ts           # Cliente de los endpoints /api/jobs/*
+│   │   ├── types/jobs.ts         # Tipos y etiquetas de la pestaña "Vacantes"
 │   │   └── lib/utils.ts         # cn() utility (estilo shadcn)
 │   ├── components.json          # shadcn/ui new-york, baseColor: zinc
 │   ├── vite.config.ts           # @vitejs/plugin-react + alias @/
@@ -710,6 +865,16 @@ Crea `backend/.env` con lo que necesites. El sistema funciona con sólo Gemini; 
 | `PROXYCURL_API_KEY` | Alias | Idem. |
 | `LINKEDIN_EMAIL` | No | Si existe, se intenta Playwright autenticado. |
 | `LINKEDIN_PASSWORD` | No | Credencial para `LINKEDIN_EMAIL`. |
+| `JOB_SEARCH_ENABLED` | No | `1` (default) \| `0` apaga la búsqueda de vacantes: no se registra ningún proveedor y la búsqueda responde **503**. |
+| `JOB_SEARCH_PROVIDERS` | No | Cadena de proveedores de vacantes, en orden de consulta: `linkedin_guest,computrabajo,magneto,getonboard,buscotrabajo` (default). Los nombres desconocidos se ignoran. `serpapi` requiere `SERPAPI_API_KEY`. |
+| `SERPAPI_API_KEY` | No | API key de SerpApi. Habilita el proveedor de **Google Jobs** (opt-in con `JOB_SEARCH_PROVIDERS=serpapi`). Sin la key, ese proveedor no se construye. |
+
+La investigación completa —fichas por plataforma con el markup real, los proyectos
+open source que se compararon, las decisiones de diseño y un checklist para evaluar
+una fuente nueva— está en **[docs/research-vacancy-sources.md](docs/research-vacancy-sources.md)**.
+| `JOBS_CACHE_TTL_SECONDS` | No | TTL de la caché de resultados y de detalles de vacantes, en segundos. Default `300`. |
+| `JOB_ALERTS_ENABLED` | No | `1` (default) \| `0` apaga el polling de las alertas de vacantes nuevas. |
+| `JOB_ALERT_POLL_INTERVAL_SECONDS` | No | Piso del polling: segundos mínimos entre dos consultas de la misma búsqueda guardada. Default `3600` (una hora). |
 
 **Ejemplo mínimo (sólo Gemini):**
 ```env
@@ -732,6 +897,8 @@ LINKEDIN_PASSWORD=tu_password
 ```
 
 > ⚠️ Scraping autenticado de LinkedIn viola sus TOS. Úsalo bajo tu responsabilidad; la API externa (ProxyCurl / similar) es la ruta recomendada para producción.
+
+> ⚠️ La búsqueda de vacantes usa los endpoints **públicos** de LinkedIn, que no son una API oficial y están prohibidos por sus términos. Ver [Vacantes](#vacantes-buscar-y-analizar-ofertas-recientes) para el detalle y para cómo se limita el uso.
 
 ### Cambiar los puertos (cuando el 8000 o el 5173 están ocupados)
 

@@ -16,6 +16,15 @@ export interface AuditData {
   ats_score?: number;
   /** AI-detection score 0-100; high means the text looks AI-generated. */
   ai_detection_score?: number;
+  /**
+   * The gap crossing, present only when the request carried a match
+   * context (the deep match of the vacancy the CV was generated for).
+   *
+   * It says which gaps of that match the audited CV closed and which
+   * ones are still open. It never replaces the ATS score: they measure
+   * different things.
+   */
+  match_alignment?: MatchAlignment;
   /** Free-form verdict tied to ``ai_detection_score`` (e.g. "Bajo Riesgo de IA"). */
   ai_tone_verdict?: string;
   /** Match level label ("Alto" / "Medio" / "Bajo" …) shown as a pill. */
@@ -30,4 +39,19 @@ export interface AuditData {
   ai_humanize_tips?: string[];
   /** Concrete actionable suggestions to raise the ATS score. */
   actionable_tips?: string[];
+}
+
+/**
+ * The alignment between the deep match of a vacancy and the CV that was
+ * audited against it.
+ *
+ * Additive: it arrives next to the ATS score, it does not replace it.
+ */
+export interface MatchAlignment {
+  /** The score of the deep match the audit was run against. */
+  match_score: number;
+  /** Gaps of the match the audited CV now addresses. */
+  gaps_closed: string[];
+  /** Gaps of the match the audited CV still misses. */
+  gaps_open: string[];
 }

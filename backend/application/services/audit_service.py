@@ -15,13 +15,19 @@ The service composes the per-game prompt via
 any ``\`\`\`json\`\`\``` markdown fence, and returns the parsed dict.
 Raises :class:`ValueError` if the response is not a JSON object
 (caller is responsible for HTTP mapping).
+
+An optional *match context* (the deep match of the vacancy the CV was
+generated for) travels with the call: the prompt then asks the auditor
+to cross the gaps of that match against the CV it is auditing, and the
+answer gains an additive ``match_alignment`` object. Without a context
+nothing changes.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from typing import Any, Protocol
+from typing import Any, Optional, Protocol
 
 
 class _LLMCompleter(Protocol):
@@ -53,20 +59,28 @@ class AuditService:
         resume_text: str,
         jd_text: str,
         audit_game: Any,
+        match_context: Optional[dict] = None,
     ) -> dict:
         """Run the audit on already-extracted resume text.
+
+        `match_context` is the optional deep match of the vacancy the CV
+        was generated for (score, gaps, strengths). When it is present the
+        prompt asks the auditor to cross those gaps against the CV it is
+        auditing, and the answer gains an additive `match_alignment`
+        object. Without it the prompt and the answer are exactly what
+        they always were.
 
         Returns the parsed dict. Raises ``ValueError`` if the LLM
         response is not a JSON object.
         """
         # Import inside the method to keep this module free of
         # domain-prompt dependencies at module-init time.
-        from domain.audit_prompts import build_audit_prompt
+        from domain.audit_prompts import build_audit_prompt, normalize_match_alignment
 
         # The domain function uses a positional third arg (named
         # ``game`` in its public API). We pass the audit_game we
         # received as that positional arg.
-        prompt = build_audit_prompt(resume_text, jd_text, audit_game)
+        prompt = build_audit_prompt(resume_text, jd_text, audit_game, match_context)
         content = await self._llm.complete(prompt)
 
         clean_content = content.strip()
@@ -88,6 +102,12 @@ class AuditService:
             raise ValueError(
                 f"Audit response was not a dict (got {type(parsed).__name__})"
             )
+
+        if match_context:
+            # Additive: the answer keeps every key it had and gains the
+            # alignment the prompt asked for.
+            parsed = normalize_match_alignment(parsed, match_context)
+
         return parsed
 
     async def audit_pdf(
@@ -95,6 +115,7 @@ class AuditService:
         pdf_path: str,
         jd_text: str,
         audit_game: Any,
+        match_context: Optional[dict] = None,
     ) -> dict:
         """Convenience wrapper: extract text from a PDF, then run ``audit_text``.
 
@@ -106,7 +127,7 @@ class AuditService:
                 "Pass a ResumeParser (e.g. PyMuPDFParser) to the constructor."
             )
         resume_text = self._parser.extract_text(pdf_path)
-        return await self.audit_text(resume_text, jd_text, audit_game)
+        return await self.audit_text(resume_text, jd_text, audit_game, match_context)
 
 
 __all__ = ["AuditService"]

@@ -114,6 +114,7 @@ app.state.limiter = limiter  # kept for backward-compat introspection in tests
 # underscores in front of the re-export names preserve the historical
 # names that tests + external scripts rely on.
 from application.paths import (
+    JOBS_DB_PATH as _JOBS_DB_PATH,  # noqa: F401  — re-exported
     OUTPUT_DIR as _OUTPUT_DIR,  # noqa: F401  — re-exported
     PHOTOS_DIR as _PHOTOS_DIR,  # noqa: F401  — re-exported
 )
@@ -198,6 +199,78 @@ _cover_letter_service = CoverLetterService(
     renderer=CoverLetterAdapter(),
 )
 app.include_router(build_cover_letter_router(_cover_letter_service))
+
+# /api/jobs/search + /api/jobs/{job_id}: vacancy search. DI of the search
+# service, which owns the provider chain, the result cache and the
+# deterministic filters. The cache TTL is configurable because the guest
+# provider is throttled per IP.
+#
+# The same router also serves the CV flow: /api/jobs/cv stores the text of
+# the uploaded CV (in memory, short-lived), /api/jobs/search ranks the
+# postings against that CV and /api/jobs/match explains the choice of one
+# posting with the LLM orchestrator.
+from adapters.jobs.factory import build_job_search_providers
+from application.services.cv_text_store import CvTextStore
+from application.services.job_alert_service import (
+    DEFAULT_POLL_INTERVAL_SECONDS,
+    JobAlertService,
+)
+from application.services.job_match_service import JobMatchService
+from application.services.job_search_service import JobSearchService
+from application.services.saved_search_store import SavedSearchStore
+from routes.jobs_router import build_jobs_router
+
+try:
+    _jobs_cache_ttl = float(os.getenv("JOBS_CACHE_TTL_SECONDS", "300"))
+except ValueError:
+    _jobs_cache_ttl = 300.0
+_job_search_service = JobSearchService(
+    build_job_search_providers(), cache_ttl_seconds=_jobs_cache_ttl
+)
+# The CV text lives only in memory, between the upload and the match.
+_cv_text_store = CvTextStore()
+# The deep match reuses the shared LLM orchestrator and the same search
+# service the router uses, so there is one source of truth for postings.
+_job_match_service = JobMatchService(
+    llm=_llm_orchestrator,
+    search_service=_job_search_service,
+    cv_store=_cv_text_store,
+)
+
+# Saved searches and the new-vacancy alerts (specs S12, S13).
+#
+# The saved searches live in SQLite (``JOBS_DB_PATH``) because the
+# moment of the last poll has to survive a restart of the backend: the
+# polling floor is computed from it, and a floor that forgets on every
+# restart would hammer the provider exactly when it limits per IP.
+#
+# ``JOB_ALERTS_ENABLED=0`` switches the polling off; the floor itself
+# is configurable with ``JOB_ALERT_POLL_INTERVAL_SECONDS`` (one hour by
+# default).
+_saved_search_store = SavedSearchStore(_JOBS_DB_PATH)
+try:
+    _job_alert_poll_interval = int(
+        os.getenv("JOB_ALERT_POLL_INTERVAL_SECONDS", str(DEFAULT_POLL_INTERVAL_SECONDS))
+    )
+except ValueError:
+    _job_alert_poll_interval = DEFAULT_POLL_INTERVAL_SECONDS
+_job_alert_service = JobAlertService(
+    store=_saved_search_store,
+    search_service=_job_search_service,
+    poll_interval_seconds=_job_alert_poll_interval,
+    enabled=os.getenv("JOB_ALERTS_ENABLED", "1") != "0",
+)
+app.include_router(
+    build_jobs_router(
+        _job_search_service,
+        cv_store=_cv_text_store,
+        match_service=_job_match_service,
+        storage=_storage,
+        parser=PyMuPDFParser(),
+        saved_search_store=_saved_search_store,
+        alert_service=_job_alert_service,
+    )
+)
 
 
 @app.get("/")

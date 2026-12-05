@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import type { Profile } from './useProfile';
 import { apiUrl, fetchWithTimeout } from '../lib/api';
 import type { AuditData } from '../types/audit';
+import type { MatchContext } from '../types/jobs';
 
 /**
  * useAudit — T4 of the UX refactor (spec S6).
@@ -36,6 +37,15 @@ export function useAudit(
    * message and the status transition stay byte-identical.
    */
   onMissingFile: () => void,
+  /**
+   * The deep match of the vacancy the CV was generated for (score, gaps,
+   * strengths), when there is one.
+   *
+   * It travels with the request so the auditor can check, gap by gap,
+   * whether the CV it is auditing closes them. Without it the request is
+   * exactly the one it always was.
+   */
+  matchContext?: MatchContext | null,
 ) {
   const { file, jd, domainGame } = profile;
 
@@ -113,6 +123,11 @@ export function useAudit(
     // psychology / tech). Without this, /api/analyze-ats falls back to the
     // "tech" game and the LLM audits the HR CV against tech keywords.
     if (domainGame) formData.append("domain_game", domainGame);
+    // The match of the vacancy the CV was generated for: the auditor then
+    // checks whether the audited CV closed the gaps of that match.
+    if (matchContext) {
+      formData.append("match_context", JSON.stringify(matchContext));
+    }
 
     try {
       const res = await fetchWithTimeout(apiUrl("/api/analyze-ats"), {

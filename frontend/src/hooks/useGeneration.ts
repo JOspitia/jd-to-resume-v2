@@ -4,8 +4,10 @@ import type { Profile } from './useProfile';
 import type { Audit } from './useAudit';
 import type { YamlEditorOps } from './useYamlEditor';
 import { apiUrl } from '../lib/api';
+import { fetchPdfBlob } from '../lib/pdf';
 import { readSession, writeSession, clearSession } from '../lib/session';
 import type { AuditData } from '../types/audit';
+import type { MatchContext } from '../types/jobs';
 
 /**
  * useGeneration — T2 of the UX refactor (specs S1, S4, S6).
@@ -25,6 +27,11 @@ const RESULT_SESSION_KEY = 'result';
 
 type ResultSnapshot = {
   filename: string;
+  /**
+   * The name the user sees for the PDF: the uploaded CV keeps its own
+   * name (the file on disk keeps the generated one).
+   */
+  displayName: string | null;
   yaml: string | null;
   outputLanguage: OutputLanguage;
   translationMeta: {
@@ -69,9 +76,18 @@ type GenerationDeps = {
    * dereferences it at event time, long after the cycle is resolved.
    */
   yamlOpsRef: RefObject<YamlEditorOps | null>;
+  /**
+   * The deep match of the vacancy the CV is generated for (score, gaps,
+   * strengths), when the generation comes from one.
+   *
+   * It travels with the request so the audit can check whether the
+   * generated CV closed the gaps of the match. Without it the request is
+   * exactly the one it always was.
+   */
+  matchContext?: MatchContext | null;
 };
 
-export function useGeneration({ profile, audit, yamlOpsRef }: GenerationDeps) {
+export function useGeneration({ profile, audit, yamlOpsRef, matchContext }: GenerationDeps) {
   const {
     file,
     jd,
@@ -120,6 +136,18 @@ export function useGeneration({ profile, audit, yamlOpsRef }: GenerationDeps) {
   const [generatedPdfFilename, setGeneratedPdfFilename] = useState<string | null>(
     () => restoredFilename || null,
   );
+  /**
+   * The name the user sees for the generated PDF.
+   *
+   * The file on disk keeps its own `tailored_resume_<timestamp>.pdf`
+   * name (the refinement flow passes it back as `base_resume_filename`
+   * and the download route validates it against an allowlist), but the
+   * preview and the download use the name of the uploaded CV: if the
+   * user uploaded `123.pdf`, the generated one is `123.pdf` too.
+   */
+  const [displayName, setDisplayName] = useState<string | null>(
+    () => savedResult?.displayName ?? null,
+  );
 
   // Translation state — populated by the SSE handler after each generation/translate pass.
   // `forceTranslateToEnglish` is set on click and reset in handleGenerate's finally block.
@@ -158,6 +186,7 @@ export function useGeneration({ profile, audit, yamlOpsRef }: GenerationDeps) {
     }
     writeSession(RESULT_SESSION_KEY, {
       filename: generatedPdfFilename,
+      displayName,
       yaml: lastGeneratedYaml,
       outputLanguage: lastOutputLanguage,
       translationMeta,
@@ -165,6 +194,7 @@ export function useGeneration({ profile, audit, yamlOpsRef }: GenerationDeps) {
   }, [
     status,
     generatedPdfFilename,
+    displayName,
     lastGeneratedYaml,
     lastOutputLanguage,
     translationMeta,
@@ -192,12 +222,49 @@ export function useGeneration({ profile, audit, yamlOpsRef }: GenerationDeps) {
     setErrorMessage('');
     setDownloadUrl('');
     setGeneratedPdfFilename(null);
+    setDisplayName(null);
     setForceTranslateToEnglish(false);
     setLastOutputLanguage('unknown');
     setAuditScores(null);
     setTranslationMeta(null);
     // The persisted result is stale after a reset.
     clearSession(RESULT_SESSION_KEY);
+  };
+
+  /**
+   * Audits the GENERATED PDF (the new one), not the upload.
+   *
+   * The ATS score the user sees has to describe the CV they just
+   * generated: auditing the original upload would answer a question
+   * nobody asked. The PDF is fetched from the download URL and sent to
+   * `/api/analyze-ats`, exactly like the YAML flow does after a render.
+   *
+   * When the PDF cannot be read, the uploaded CV is audited instead of
+   * leaving the panel empty.
+   */
+  const auditGeneratedPdf = async (
+    url?: string | null,
+    filename?: string | null,
+  ): Promise<void> => {
+    const targetUrl = url ?? downloadUrl;
+    const targetName = filename ?? generatedPdfFilename;
+    if (!targetUrl) {
+      await audit.handleValidateATS();
+      return;
+    }
+    try {
+      const blob = await fetchPdfBlob(targetUrl);
+      const file = new File([blob], targetName || 'tailored_resume.pdf', {
+        type: 'application/pdf',
+      });
+      await audit.handleValidateATS(file);
+    } catch (err) {
+      console.warn(
+        '[audit-after-generate] no se pudo leer el PDF generado:',
+        err,
+      );
+      await audit.handleValidateATS();
+    }
   };
 
   const handleGenerate = async (customInstructionsOverride?: string, baseResumeFilename?: string, forceTranslate?: boolean) => {
@@ -235,8 +302,15 @@ export function useGeneration({ profile, audit, yamlOpsRef }: GenerationDeps) {
       formData.append("jd", "");
     } else {
       formData.append("jd", jd);
-      if (customInstructionsOverride) {
-        formData.append("custom_instructions", customInstructionsOverride);
+      // The extra instructions of the user (the "Instrucciones adicionales"
+      // field of the advanced options) and an explicit override travel
+      // together: both are the user's own words and both have priority in
+      // the prompt.
+      const extraInstructions = [customInstructionsOverride, customPrompt.trim()]
+        .filter((part): part is string => Boolean(part && part.trim()))
+        .join("\n\n");
+      if (extraInstructions) {
+        formData.append("custom_instructions", extraInstructions);
       }
     }
     if (targetRole) formData.append("target_role", targetRole);
@@ -264,6 +338,11 @@ export function useGeneration({ profile, audit, yamlOpsRef }: GenerationDeps) {
     if (photo) formData.append("photo", photo);
     if (pageBreakSection && pageBreakSection !== 'none') {
       formData.append("page_break_section", pageBreakSection);
+    }
+    // The match of the vacancy the CV is generated for: the audit then
+    // checks whether the generated CV closed the gaps of the match.
+    if (matchContext) {
+      formData.append("match_context", JSON.stringify(matchContext));
     }
     // Pass the previously generated PDF filename so the backend refines it instead of starting fresh
 
@@ -358,6 +437,12 @@ export function useGeneration({ profile, audit, yamlOpsRef }: GenerationDeps) {
             // Extract and store just the filename for future refinement passes
             const filename = data.download_url.split('/').pop() || null;
             setGeneratedPdfFilename(filename);
+            // The name the user sees: the uploaded CV keeps its own name
+            // in the preview and in the download (the file on disk keeps
+            // the generated one).
+            if (typeof data.display_name === 'string' && data.display_name.trim()) {
+              setDisplayName(data.display_name.trim());
+            }
             setStatus('success');
 
             // Translation meta + audit scores arrive on the same SSE event
@@ -401,9 +486,11 @@ export function useGeneration({ profile, audit, yamlOpsRef }: GenerationDeps) {
               setLastGeneratedYaml(data.yaml);
             }
 
-            // Auto re-audit: always re-audit on refinement passes; on first gen only if checkbox enabled
+            // Auto re-audit: always re-audit on refinement passes; on first gen only if checkbox enabled.
+            // The audit runs against the GENERATED PDF (the CV the user is
+            // looking at), not against the original upload.
             if (autoValidateATS || baseResumeFilename) {
-              audit.handleValidateATS();
+              void auditGeneratedPdf(fullUrl, filename);
             }
           }
         } catch (e) {
@@ -530,6 +617,8 @@ export function useGeneration({ profile, audit, yamlOpsRef }: GenerationDeps) {
     setDownloadUrl,
     generatedPdfFilename,
     setGeneratedPdfFilename,
+    displayName,
+    setDisplayName,
     auditScores,
     translationMeta,
     lastOutputLanguage,
@@ -540,6 +629,7 @@ export function useGeneration({ profile, audit, yamlOpsRef }: GenerationDeps) {
     setLastGeneratedYaml,
     handleGenerate,
     handleRegenerateWithFeedback,
+    auditGeneratedPdf,
     resetGeneration,
   };
 }

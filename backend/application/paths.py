@@ -31,5 +31,12 @@ OUTPUT_DIR: str = os.path.join(_BACKEND_DIR, "output")
 # ``photo_helpers.persist_uploaded_photo``.
 PHOTOS_DIR: str = os.path.join(OUTPUT_DIR, "photos")
 
+# Where the SQLite database of the saved job searches lives. It is a
+# file inside ``OUTPUT_DIR`` (which is already ignored by git) because
+# the saved searches and the moment of their last poll have to survive
+# a restart of the backend: the polling floor is computed from that
+# moment.
+JOBS_DB_PATH: str = os.path.join(OUTPUT_DIR, "jobs.sqlite3")
 
-__all__ = ["OUTPUT_DIR", "PHOTOS_DIR"]
+
+__all__ = ["JOBS_DB_PATH", "OUTPUT_DIR", "PHOTOS_DIR"]

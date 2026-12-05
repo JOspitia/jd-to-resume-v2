@@ -11,6 +11,11 @@ The handler:
     4. Calls :class:`AuditService.audit_pdf` (which extracts text
        internally and runs the LLM audit).
     5. Returns the audit JSON or an error envelope.
+
+The optional ``match_context`` form field carries the deep match of the
+vacancy the CV was generated for (score, gaps, strengths) as a JSON
+string: the auditor then checks, gap by gap, whether the audited CV
+closes them.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ from typing import Optional
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
 from application.services.audit_service import AuditService
+from domain.audit_prompts import parse_match_context
 
 
 def build_audit_router(service: AuditService) -> APIRouter:
@@ -38,6 +44,7 @@ def build_audit_router(service: AuditService) -> APIRouter:
         file: UploadFile,
         jd: Optional[str] = Form(None),
         domain_game: Optional[str] = Form(None),
+        match_context: Optional[str] = Form(None),
     ):
         from application.rate_limit import enforce_rate_limit
 
@@ -70,7 +77,12 @@ def build_audit_router(service: AuditService) -> APIRouter:
 
             from domain_games import get_game
             audit_game = get_game(domain_game)
-            return await service.audit_pdf(file_path, effective_jd, audit_game)
+            return await service.audit_pdf(
+                file_path,
+                effective_jd,
+                audit_game,
+                match_context=parse_match_context(match_context),
+            )
         except HTTPException:
             raise
         except Exception as exc:  # noqa: BLE001 — match legacy contract
