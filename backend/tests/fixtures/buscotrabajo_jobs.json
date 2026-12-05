@@ -1,0 +1,93 @@
+{
+  "jobs": [
+    {
+      "id": "47a5b693-8362-4581-83a3-61e3f0e77440",
+      "title": "Desarrollador sénior",
+      "company": "Arcus360",
+      "location": "Cali, Valle del Cauca, Colombia",
+      "source": "LinkedIn",
+      "sources": [
+        "LinkedIn"
+      ],
+      "publishedAt": "2026-12-03T17:29:29.355Z",
+      "country": "CO",
+      "description": null,
+      "requirements": [],
+      "technologies": [],
+      "employmentType": null,
+      "salaryMin": null,
+      "salaryMax": null,
+      "salaryCurrency": null,
+      "salaryRaw": null,
+      "applicantCount": null,
+      "canonicalUrl": "https://buscotrabajo.co/empleos/47a5b693-8362-4581-83a3-61e3f0e77440/desarrollador-senior-cali-valle-del-cauca-colombia",
+      "applicationUrl": "https://co.linkedin.com/jobs/view/desarrollador-s%C3%A9nior-at-arcus360-4497305518"
+    },
+    {
+      "id": "5f3e5200-1969-46c7-a488-8422961cc03c",
+      "title": "Desarrollador Node JS / Cali",
+      "company": "CINTE Colombia",
+      "location": "Cali, Valle del Cauca, Colombia",
+      "source": "LinkedIn",
+      "sources": [
+        "LinkedIn"
+      ],
+      "publishedAt": "2026-11-29T23:57:25.279Z",
+      "country": "CO",
+      "description": "Buscamos un desarrollador Node JS para el equipo de producto.",
+      "requirements": [
+        "Tres años de experiencia con Node JS.",
+        "Dominio de bases de datos relacionales."
+      ],
+      "technologies": [
+        "Node JS",
+        "PostgreSQL"
+      ],
+      "employmentType": "Tiempo completo",
+      "salaryMin": null,
+      "salaryMax": null,
+      "salaryCurrency": null,
+      "salaryRaw": "$ 2.800.000 a $ 3.400.000",
+      "applicantCount": 7,
+      "canonicalUrl": "https://buscotrabajo.co/empleos/5f3e5200-1969-46c7-a488-8422961cc03c/desarrollador-node-js-cali-cali-valle-del-cauca-colombia",
+      "applicationUrl": "https://co.linkedin.com/jobs/view/desarrollador-node-js-cali-at-cinte-colombia-4496090653"
+    },
+    {
+      "id": "3506b64a-c17d-4926-b8fa-76d6e959f661",
+      "title": "Desarrollador de Software",
+      "company": "NCS BRANDS /QUEST- QST",
+      "location": "Cali, Valle del Cauca",
+      "source": "Computrabajo",
+      "sources": [
+        "Computrabajo"
+      ],
+      "publishedAt": "2026-11-27T12:42:56.027Z",
+      "country": "CO",
+      "description": "Buscamos un desarrollador de software para el equipo de producto.",
+      "requirements": [
+        "Experiencia con Python y Django",
+        "Conocimiento de SQL"
+      ],
+      "technologies": [
+        "Python",
+        "Django",
+        "PostgreSQL"
+      ],
+      "employmentType": "Tiempo completo",
+      "salaryMin": 2500000,
+      "salaryMax": 3500000,
+      "salaryCurrency": "COP",
+      "salaryRaw": null,
+      "applicantCount": 12,
+      "canonicalUrl": "https://buscotrabajo.co/empleos/3506b64a-c17d-4926-b8fa-76d6e959f661/desarrollador-de-software-cali-valle-del-cauca",
+      "applicationUrl": "https://www.computrabajo.com.co/ofertas-de-trabajo/oferta-de-trabajo-de-desarrollador-de-software-en-cali-66348225FC76320161373E686DCF3405"
+    }
+  ],
+  "pagination": {
+    "limit": 3,
+    "offset": 0,
+    "count": 3,
+    "total": 14,
+    "hasMore": true
+  }
+}

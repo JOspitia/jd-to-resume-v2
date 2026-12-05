@@ -9,34 +9,44 @@ Configuration
 -------------
 * ``JOB_SEARCH_ENABLED`` (default ``"1"``) — set to ``"0"`` to turn the
   whole feature off without touching code.
-* ``JOB_SEARCH_PROVIDERS`` (default ``"linkedin_guest,computrabajo,magneto,getonboard"``) —
-  comma separated provider names, tried in order. Unknown names are
-  ignored so a typo cannot take the endpoint down.
+* ``JOB_SEARCH_PROVIDERS`` (default ``"linkedin_guest,computrabajo,
+  magneto,getonboard,buscotrabajo"``) — comma separated provider names,
+  tried in order. Unknown names are ignored so a typo cannot take the
+  endpoint down.
+* ``SERPAPI_API_KEY`` — the API key of SerpApi. The SerpApi provider is
+  only built when the key is set, and it is never part of the default
+  chain: its free tier is 250 searches per month, so it is opt-in
+  through ``JOB_SEARCH_PROVIDERS``.
 
 The default chain is LinkedIn first, because it is the source the user
 asked for, and the Colombian boards as the automatic fallbacks:
 LinkedIn throttles hard per IP, and a throttled provider hands over to
 the next one at once (see the time budget of the adapters). The
 fallbacks are ordered from the cheapest and most local to the broadest:
-Computrabajo, then Magneto365 and finally Get on Board, whose feed
-covers Latin America. A deployment that wants another chain sets
-``JOB_SEARCH_PROVIDERS``.
+Computrabajo, then Magneto365, Get on Board, whose feed covers Latin
+America, and finally BuscoTrabajo, the keyless aggregator that
+publishes the postings of several boards at once. A deployment that
+wants another chain sets ``JOB_SEARCH_PROVIDERS``.
 """
 
 from __future__ import annotations
 
 import os
 
+from adapters.jobs.buscotrabajo_provider import BuscoTrabajoJobProvider
 from adapters.jobs.computrabajo_provider import ComputrabajoJobProvider
 from adapters.jobs.getonboard_provider import GetOnBoardJobProvider
 from adapters.jobs.linkedin_guest_provider import LinkedInGuestJobProvider
 from adapters.jobs.magneto_provider import MagnetoJobProvider
+from adapters.jobs.serpapi_provider import API_KEY_ENV, SerpApiJobProvider
 from ports.job_search import JobSearchProvider
 
+BUSCOTRABAJO = "buscotrabajo"
 COMPUTRABAJO = "computrabajo"
 GETONBOARD = "getonboard"
 LINKEDIN_GUEST = "linkedin_guest"
 MAGNETO = "magneto"
+SERPAPI = "serpapi"
 
 #: The chain used when ``JOB_SEARCH_PROVIDERS`` is not set.
 DEFAULT_PROVIDERS: tuple[str, ...] = (
@@ -44,6 +54,7 @@ DEFAULT_PROVIDERS: tuple[str, ...] = (
     COMPUTRABAJO,
     MAGNETO,
     GETONBOARD,
+    BUSCOTRABAJO,
 )
 
 
@@ -64,14 +75,24 @@ def build_job_search_providers() -> list[JobSearchProvider]:
             providers.append(MagnetoJobProvider())
         elif name == GETONBOARD:
             providers.append(GetOnBoardJobProvider())
+        elif name == BUSCOTRABAJO:
+            providers.append(BuscoTrabajoJobProvider())
+        elif name == SERPAPI:
+            # The provider needs an API key: without one it is not built
+            # at all, so a deployment without the key behaves exactly as
+            # it did before.
+            if os.getenv(API_KEY_ENV, "").strip():
+                providers.append(SerpApiJobProvider())
     return providers
 
 
 __all__ = [
+    "BUSCOTRABAJO",
     "COMPUTRABAJO",
     "DEFAULT_PROVIDERS",
     "GETONBOARD",
     "LINKEDIN_GUEST",
     "MAGNETO",
+    "SERPAPI",
     "build_job_search_providers",
 ]

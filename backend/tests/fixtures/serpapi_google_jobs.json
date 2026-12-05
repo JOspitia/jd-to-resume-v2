@@ -1,0 +1,71 @@
+{
+  "search_metadata": {
+    "id": "66a1b2c3d4e5f60718293a4",
+    "status": "Success",
+    "created_at": "2026-12-04T18:20:31.482345Z",
+    "processed_at": "2026-12-04T18:20:33.117045Z",
+    "total_time_taken": 1.63,
+    "google_jobs_url": "https://www.google.com/search?q=desarrollador+de+software&ludocid=9876"
+  },
+  "search_parameters": {
+    "engine": "google_jobs",
+    "q": "desarrollador de software",
+    "location": "Cali, Valle del Cauca",
+    "hl": "es",
+    "start": 0
+  },
+  "job_results": [
+    {
+      "title": "Desarrollador Backend Java",
+      "company_name": "Nube Fintech",
+      "location": "Cali, Valle del Cauca, Colombia",
+      "via": "Computrabajo",
+      "job_description": "<p>Buscamos un <b>desarrollador backend</b> con experiencia en Java y Spring Boot.</p><ul><li>Java 17 y Spring Boot</li><li>PostgreSQL y Redis</li></ul>",
+      "apply_link": "https://co.computrabajo.com/ofertas-de-trabajo/oferta-de-trabajo-de-desarrollador-backend-java-en-cali-12345678",
+      "posted_at": "2 days ago",
+      "date_posted": "2026-12-02",
+      "salary": "$ 3.000.000 a $ 4.000.000",
+      "detected_extensions": {
+        "posted_at": "2 days ago",
+        "salary": "$ 3.000.000 a $ 4.000.000",
+        "schedule_type": "Full-time",
+        "work_from_home": false
+      },
+      "job_id": "CgtmaXplcnMtcGxldmVpZWRlci1iYWNrZW5kLWphdmEtY2FsaS0xMjM0NTY3OA"
+    },
+    {
+      "title": "Ingeniero de Software Full Stack",
+      "company_name": "Comercializadora del Pacifico",
+      "location": "Remote - Colombia",
+      "via": "Elempleo",
+      "job_description": "<p>Buscamos un ingeniero full stack para trabajar en remoto desde Colombia.</p><p>Equipo pequeno, entregas cada dos semanas.</p>",
+      "apply_link": "https://www.elempleo.com/co/ofertas-trabajo/ingeniero-de-software-full-stack-987654321",
+      "posted_at": "5 hours ago",
+      "date_posted": "2026-12-04",
+      "salary": null,
+      "detected_extensions": {
+        "posted_at": "5 hours ago",
+        "schedule_type": "Full-time",
+        "work_from_home": true
+      },
+      "job_id": "CgtmaXplcnMtc2luZ2VuZXJvLWRlLXNvZnR3YXJlLWZ1bGwtc3RhY2stOTg3NjU0MzIx"
+    },
+    {
+      "title": "Desarrollador de Software Junior",
+      "company_name": "Grupo Andes",
+      "location": "Cali, Valle del Cauca",
+      "via": "LinkedIn",
+      "job_description": "<p>Equipo de desarrollo en Cali. Bash, Python y SQL.</p>",
+      "apply_link": "https://co.linkedin.com/jobs/view/desarrollador-de-software-junior-at-grupo-andes-445566778",
+      "date_posted": "2026-11-13",
+      "salary": null,
+      "detected_extensions": {
+        "posted_at": "3 weeks ago",
+        "schedule_type": "Full-time",
+        "work_from_home": false
+      },
+      "job_id": "CgtmaXplcnMtc2luZ2VuZXJvLWRlLXNvZnR3YXJlLWp1bmlvci1jYWxpLTExMjMzNDQ1"
+    }
+  ],
+  "next_page_token": "CgtmaXplcnMtbmV4dC1wYWdlLXRva2Vu"
+}

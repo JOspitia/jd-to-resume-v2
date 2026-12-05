@@ -581,5 +581,6 @@ def test_the_default_chain_is_linkedin_first_and_computrabajo_as_the_fallback(
         "computrabajo",
         "magneto",
         "getonboard",
+        "buscotrabajo",
     ]
-    assert len(providers) == 4
+    assert len(providers) == 5
