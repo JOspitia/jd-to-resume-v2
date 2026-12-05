@@ -68,9 +68,17 @@ def _parse_rate(raw: str) -> tuple[int, float]:
         return 5, 60.0
 
 
-async def enforce_rate_limit(request: Request, scope: str) -> None:
+async def enforce_rate_limit(request: Request, scope: str, limit: str | None = None) -> None:
     """Raise ``HTTPException(429)`` if the remote IP has exceeded the limit
     in the configured window for ``scope``.
+
+    ``limit`` overrides the global ``RATE_LIMIT_DEFAULT`` for this call
+    only. It exists because the global budget is calibrated for the
+    LLM-expensive endpoints, while a read-only endpoint that only reads a
+    local SQLite row does not deserve the same rationing: with the global
+    limit, opening a tab twice in development (React StrictMode runs every
+    effect twice) exhausted the budget and the user saw a rate-limit error
+    for something that costs nothing.
 
     See module docstring for why this exists alongside slowapi rather
     than using slowapi's middleware or decorators.
@@ -78,8 +86,8 @@ async def enforce_rate_limit(request: Request, scope: str) -> None:
     if not _is_enabled():
         return
 
-    raw = os.getenv("RATE_LIMIT_DEFAULT", "5/minute")
-    limit, window = _parse_rate(raw)
+    raw = limit or os.getenv("RATE_LIMIT_DEFAULT", "5/minute")
+    count, window = _parse_rate(raw)
 
     ip = get_remote_address(request)
     key = f"{scope}:{ip}"
@@ -89,7 +97,7 @@ async def enforce_rate_limit(request: Request, scope: str) -> None:
     hits = _RL_HITS.get(key, [])
     hits = [t for t in hits if (now - t) < window]
 
-    if len(hits) >= limit:
+    if len(hits) >= count:
         # Persist the at-limit snapshot for concurrent requests that
         # share the same window, but pop the key entirely if the
         # filter emptied the list so we don't accumulate dead
@@ -100,7 +108,7 @@ async def enforce_rate_limit(request: Request, scope: str) -> None:
             _RL_HITS.pop(key, None)
         raise HTTPException(
             status_code=429,
-            detail=f"Rate limit exceeded for {scope!r}: {limit} requests per {window:.0f}s",
+            detail=f"Rate limit exceeded for {scope!r}: {count} requests per {window:.0f}s",
         )
 
     hits.append(now)

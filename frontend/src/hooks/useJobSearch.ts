@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   JobsApiError,
@@ -490,6 +490,25 @@ export function useJobSearch() {
       setSavedSearchStatus('error');
     }
   }, []);
+
+  /**
+   * The saved searches are fetched once, not on every visit to the tab.
+   *
+   * They live in the backend and survive a restart, so re-fetching them
+   * when the user comes back to the tab only spent the request budget.
+   * After a change (save, delete, poll) the list is refreshed on purpose
+   * (see those handlers), and the user can always ask for a refresh.
+   *
+   * The guard is a ref, not a state: React's StrictMode runs every effect
+   * twice in development, and the state would be reset between the two
+   * runs while the ref survives it.
+   */
+  const savedSearchesLoaded = useRef(false);
+  useEffect(() => {
+    if (savedSearchesLoaded.current) return;
+    savedSearchesLoaded.current = true;
+    void handleLoadSavedSearches();
+  }, [handleLoadSavedSearches]);
 
   /** Saves the current search under the name the user typed. */
   const handleSaveSearch = useCallback(async () => {

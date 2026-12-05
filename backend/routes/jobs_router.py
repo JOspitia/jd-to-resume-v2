@@ -88,6 +88,16 @@ from schemas.job_models import (
     SavedSearchPollResponse,
 )
 
+#: Budget for the endpoints that only read local data.
+#:
+#: The global budget (``RATE_LIMIT_DEFAULT``, 5 per minute by default) is
+#: calibrated for the endpoints that call the LLM or an external provider.
+#: A read-only listing costs nothing, and in development React's
+#: StrictMode runs every effect twice, so opening the Vacantes tab twice
+#: used to exhaust the shared budget and show a rate-limit error for
+#: something that had not spent anything.
+_READ_ONLY_LIMIT = "60/minute"
+
 
 def _to_out(posting: JobPosting, prescore: Prescore | None = None) -> JobPostingOut:
     return JobPostingOut(
@@ -276,7 +286,11 @@ def build_jobs_router(
 
     @router.get("/jobs/saved-searches", response_model=SavedSearchListResponse)
     async def list_saved_searches(request: Request):
-        await enforce_rate_limit(request, scope="jobs-saved-list")
+        # Read-only: it only reads a local SQLite row, it never asks the
+        # provider and never calls the LLM. It gets its own, generous
+        # budget so opening the tab does not spend the rationing of the
+        # endpoints that really cost something.
+        await enforce_rate_limit(request, scope="jobs-saved-list", limit=_READ_ONLY_LIMIT)
         if saved_search_store is None:
             raise HTTPException(
                 status_code=503,
@@ -367,7 +381,8 @@ def build_jobs_router(
         "/jobs/saved-searches/{saved_search_id}/new", response_model=SavedSearchNewResponse
     )
     async def saved_search_new_postings(request: Request, saved_search_id: str):
-        await enforce_rate_limit(request, scope="jobs-saved-new")
+        # Read-only as well: it reports what the last poll already found.
+        await enforce_rate_limit(request, scope="jobs-saved-new", limit=_READ_ONLY_LIMIT)
         if alert_service is None:
             raise HTTPException(
                 status_code=503,

@@ -935,8 +935,6 @@ def test_each_saved_search_endpoint_has_its_own_rate_limit_scope(monkeypatch, sa
     monkeypatch.setenv("RATE_LIMIT_DEFAULT", "1/minute")
     client = _client_with_saved(StubService(), saved_store, clock)
 
-    assert client.get("/api/jobs/saved-searches").status_code == 200
-    assert client.get("/api/jobs/saved-searches").status_code == 429
     # The creation has its own budget and is still usable.
     assert client.post(
         "/api/jobs/saved-searches", json={"name": "Uno", "keywords": "dev"}
@@ -944,3 +942,31 @@ def test_each_saved_search_endpoint_has_its_own_rate_limit_scope(monkeypatch, sa
     assert client.post(
         "/api/jobs/saved-searches", json={"name": "Dos", "keywords": "qa"}
     ).status_code == 429
+
+
+def test_the_read_only_endpoints_have_their_own_budget(monkeypatch, saved_store, clock) -> None:
+    """The listing only reads a local SQLite row.
+
+    It gets its own, generous budget: with the global one (5/minute)
+    opening the tab twice in development exhausted it, because React's
+    StrictMode runs every effect twice and the user saw a rate-limit
+    error for a request that had spent nothing.
+    """
+    monkeypatch.setenv("RATELIMIT_ENABLED", "1")
+    monkeypatch.setenv("RATE_LIMIT_DEFAULT", "1/minute")
+    client = _client_with_saved(StubService(), saved_store, clock)
+
+    for _ in range(12):
+        assert client.get("/api/jobs/saved-searches").status_code == 200
+
+
+def test_the_global_budget_still_guards_the_expensive_endpoints(monkeypatch) -> None:
+    """The override is per call: it must not loosen the endpoints that
+    call the LLM or an external provider."""
+    monkeypatch.setenv("RATELIMIT_ENABLED", "1")
+    monkeypatch.setenv("RATE_LIMIT_DEFAULT", "1/minute")
+    client = _client(StubService())
+
+    assert client.post("/api/jobs/search", json={"keywords": "dev"}).status_code == 200
+    assert client.post("/api/jobs/search", json={"keywords": "dev"}).status_code == 429
+

@@ -1,5 +1,5 @@
 import { FileText, UploadCloud, Search, FolderOpen, RefreshCw, Trash2 } from 'lucide-react';
-import { useEffect, type ChangeEvent } from 'react';
+import { type ChangeEvent } from 'react';
 
 import { Section } from './Section';
 import { VacantesForm } from './VacantesForm';
@@ -51,10 +51,10 @@ export function VacantesTab({ jobs, onRecreateCv, generatorCvName }: VacantesTab
 
   // The saved searches live in the backend: they are loaded when the
   // tab opens (they survive a restart, the tab does not have to).
-  const { handleLoadSavedSearches } = jobs;
-  useEffect(() => {
-    void handleLoadSavedSearches();
-  }, [handleLoadSavedSearches]);
+  // The saved searches are loaded once by the hook itself (see
+  // useJobSearch): they live in the backend and survive a restart, so
+  // re-fetching them on every visit to the tab only spent the request
+  // budget. The button in the section refreshes them on demand.
 
   const showResults =
     jobs.postings.length > 0 || jobs.status === 'searching' || jobs.newPostings.length > 0;
