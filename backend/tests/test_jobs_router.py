@@ -181,8 +181,42 @@ def test_search_returns_postings_and_meta() -> None:
 
     assert response.status_code == 200
     body = response.json()
-    assert body["meta"] == {"source": "linkedin_guest", "cached": False, "stale": False, "count": 2}
+    # The two new fields of the meta are additive: they are there even
+    # when the service does not report any source or failure.
+    assert body["meta"] == {
+        "source": "linkedin_guest",
+        "cached": False,
+        "stale": False,
+        "count": 2,
+        "sources": [],
+        "failures": [],
+    }
     assert [p["id"] for p in body["postings"]] == ["1", "2"]
+
+
+def test_the_meta_reports_every_source_and_every_failure() -> None:
+    """The UI must be able to say what every source answered and why a
+    source did not answer."""
+    service = StubService(
+        result=JobSearchResult(
+            postings=[_posting("1")],
+            source="linkedin_guest",
+            cached=False,
+            stale=False,
+            sources=(("linkedin_guest", 1), ("computrabajo", 2)),
+            failures=(("magneto", "Magneto request failed: sin red"),),
+        )
+    )
+
+    body = _client(service).post("/api/jobs/search", json={"keywords": "dev"}).json()
+
+    assert body["meta"]["sources"] == [
+        {"source": "linkedin_guest", "count": 1},
+        {"source": "computrabajo", "count": 2},
+    ]
+    assert body["meta"]["failures"] == [
+        {"source": "magneto", "reason": "Magneto request failed: sin red"},
+    ]
 
 
 def test_search_posting_exposes_derived_modality_and_language() -> None:

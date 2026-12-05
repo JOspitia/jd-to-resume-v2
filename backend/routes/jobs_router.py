@@ -79,6 +79,8 @@ from schemas.job_models import (
     JobSearchMeta,
     JobSearchRequest,
     JobSearchResponse,
+    JobSourceCount,
+    JobSourceFailure,
     NewPostingOut,
     SavedSearchCreateRequest,
     SavedSearchDeleteResponse,
@@ -143,6 +145,13 @@ def _to_response(result: JobSearchResult) -> JobSearchResponse:
             cached=result.cached,
             stale=result.stale,
             count=len(postings),
+            sources=[
+                JobSourceCount(source=name, count=count) for name, count in result.sources
+            ],
+            failures=[
+                JobSourceFailure(source=name, reason=reason)
+                for name, reason in result.failures
+            ],
         ),
     )
 

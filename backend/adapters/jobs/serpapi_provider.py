@@ -337,6 +337,21 @@ class SerpApiJobProvider:
 
     provider_name = "serpapi"
 
+    #: How long the page of this provider stays in the cache of the
+    #: service, in seconds. ``None`` means "the global TTL of the
+    #: service".
+    #:
+    #: Half an hour: every request of this provider spends one credit
+    #: of the quota of the month (250 free searches), so a page that was
+    #: already paid for must not be paid for again.
+    cache_ttl_seconds: int | None = 1800
+
+    #: How many searches this provider may be asked for per hour.
+    #:
+    #: Twenty: the free tier is 250 searches per *month*, and a stray
+    #: loop must not eat it in an afternoon.
+    max_searches_per_hour: int | None = 20
+
     def __init__(
         self,
         api_key: str | None = None,

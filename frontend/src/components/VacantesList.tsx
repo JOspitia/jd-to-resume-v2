@@ -13,6 +13,11 @@ import type { JobPosting, JobSearchMeta, NewJobPosting } from '../types/jobs';
  * backend served an expired cache entry) says so explicitly: those
  * postings may be out of date, and the user has to know it.
  *
+ * It also shows the breakdown of the sources: every source that
+ * answered, with how many postings it contributed, and every source
+ * that did not answer, with the reason it gave. The UI never claims
+ * that a source answered when it did not.
+ *
  * It also carries the postings the last poll of a saved search found
  * (spec S13): they are not part of the current search, so they get
  * their own block with their own title instead of being mixed into
@@ -53,6 +58,11 @@ export function VacantesList({
   onLoadMore,
   loadMoreError = null,
 }: VacantesListProps) {
+  // The breakdown of the sources: what answered and what did not. An
+  // older backend does not send them, and the list works without them.
+  const sources = meta?.sources ?? [];
+  const failures = meta?.failures ?? [];
+
   const newPostingsBlock =
     newPostings.length > 0 ? (
       <div className="border-2 border-success p-3 space-y-2">
@@ -109,16 +119,33 @@ export function VacantesList({
         />
       )}
 
-      {!meta?.stale && meta?.cached && (
+      {meta && !meta.stale && (
         <p className="text-xs text-muted-foreground font-mono uppercase tracking-wide">
-          Fuente: {meta.source} · {meta.count} vacantes · servidas desde la caché
+          Fuente: {meta.source} · {meta.count} vacantes
+          {meta.cached ? ' · servidas desde la caché' : ''}
         </p>
       )}
 
-      {meta && !meta.cached && !meta.stale && (
-        <p className="text-xs text-muted-foreground font-mono uppercase tracking-wide">
-          Fuente: {meta.source} · {meta.count} vacantes
+      {sources.length > 0 && (
+        <p className="text-xs text-muted-foreground font-mono uppercase tracking-wide break-words">
+          Fuentes: {sources.map((item) => `${item.source} ${item.count}`).join(' · ')}
         </p>
+      )}
+
+      {failures.length > 0 && (
+        <div className="border-2 border-warning p-3 space-y-1">
+          <p className="font-bold font-mono text-xs uppercase tracking-wide text-foreground">
+            Fuentes que no respondieron
+          </p>
+          <ul className="space-y-1">
+            {failures.map((failure) => (
+              <li key={failure.source} className="text-xs leading-snug break-words">
+                <span className="font-mono uppercase tracking-wide">{failure.source}</span> no
+                respondió: {failure.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">

@@ -19,14 +19,23 @@ Configuration
   through ``JOB_SEARCH_PROVIDERS``.
 
 The default chain is LinkedIn first, because it is the source the user
-asked for, and the Colombian boards as the automatic fallbacks:
-LinkedIn throttles hard per IP, and a throttled provider hands over to
-the next one at once (see the time budget of the adapters). The
-fallbacks are ordered from the cheapest and most local to the broadest:
+asked for, and the Colombian boards as the rest of the chain:
+LinkedIn throttles hard per IP, and a throttled provider is skipped
+without losing the search (see the time budget of the adapters). The
+chain is ordered from the cheapest and most local to the broadest:
 Computrabajo, then Magneto365, Get on Board, whose feed covers Latin
 America, and finally BuscoTrabajo, the keyless aggregator that
 publishes the postings of several boards at once. A deployment that
 wants another chain sets ``JOB_SEARCH_PROVIDERS``.
+
+Every provider of the chain is asked
+------------------------------------
+The chain is not a fallback list anymore: the service asks **every**
+provider of it and merges what they answered. The order still decides
+two things: which source represents a posting that two of them publish
+(the first occurrence wins) and how the pages of the sources are
+interleaved in the list. A deployment that wants another chain sets
+``JOB_SEARCH_PROVIDERS``.
 """
 
 from __future__ import annotations
@@ -59,7 +68,7 @@ DEFAULT_PROVIDERS: tuple[str, ...] = (
 
 
 def build_job_search_providers() -> list[JobSearchProvider]:
-    """Return the configured providers, in priority order."""
+    """Return the configured providers, in the order of the chain."""
     if os.getenv("JOB_SEARCH_ENABLED", "1") == "0":
         return []
 

@@ -348,8 +348,11 @@ export function useJobSearch() {
   }, [cvId, freshness, keywords, language, location, modality, sort]);
 
   /**
-   * "Cargar más": asks the provider for the next page of the same query
-   * and appends it to the list.
+   * "Cargar más": asks the backend for the next page of the same query.
+   *
+   * The backend answers with the whole accumulated list of the query (it
+   * merges the pages of every source and removes the duplicates), so the
+   * list is replaced and never appended twice.
    *
    * Every page is a provider request, so only one may be in flight, and a
    * page that comes back empty ends the pagination. A provider that
@@ -360,6 +363,11 @@ export function useJobSearch() {
     if (loadingMore || !hasMore) return;
     const trimmedKeywords = keywords.trim();
     if (!trimmedKeywords) return;
+
+    // How many postings the list holds now: the backend answers with the
+    // whole accumulated list, so a list that did not grow is a list that
+    // has no more pages.
+    const previousCount = postings.length;
 
     const freshnessOption = JOB_FRESHNESS_OPTIONS.find(
       (option) => option.id === freshness,
@@ -383,27 +391,14 @@ export function useJobSearch() {
 
     try {
       const response = await searchJobs(request);
-      // The merged list keeps the order the server gave each page: the
-      // new page goes after the current one, and a posting already in the
-      // list is never repeated.
-      setPostings((current) => {
-        const seen = new Set(current.map((posting) => posting.id));
-        const merged = [...current];
-        for (const posting of response.postings) {
-          if (!seen.has(posting.id)) {
-            seen.add(posting.id);
-            merged.push(posting);
-          }
-        }
-        return merged;
-      });
-      setNextStart((current) => current + response.postings.length);
-      setHasMore(response.postings.length > 0);
-      if (response.postings.length > 0) {
-        setMeta((current) =>
-          current ? { ...current, count: current.count + response.postings.length } : response.meta,
-        );
-      }
+      // The backend answers with the WHOLE accumulated list of the query:
+      // it merges the pages of every source and removes the duplicates
+      // itself. The list is therefore replaced, never appended twice.
+      setPostings(response.postings);
+      setMeta(response.meta);
+      setNextStart(response.postings.length);
+      // A page that brings nothing new ends the pagination.
+      setHasMore(response.postings.length > previousCount);
       lastFailedAction.current = null;
     } catch (err) {
       setLoadMoreError(describeError(err));
@@ -411,7 +406,19 @@ export function useJobSearch() {
     } finally {
       setLoadingMore(false);
     }
-  }, [cvId, freshness, hasMore, keywords, language, loadingMore, location, modality, nextStart, sort]);
+  }, [
+    cvId,
+    freshness,
+    hasMore,
+    keywords,
+    language,
+    loadingMore,
+    location,
+    modality,
+    nextStart,
+    postings.length,
+    sort,
+  ]);
 
   /** Loads the full posting of the selected card. */
   const handleSelectJob = useCallback(async (jobId: string) => {

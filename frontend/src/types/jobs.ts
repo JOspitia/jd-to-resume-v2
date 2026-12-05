@@ -125,13 +125,36 @@ export type JobPosting = {
   prescore: JobPrescore | null;
 };
 
-/** How the result was obtained, so the UI can be honest about it. */
+/** How many postings one source contributed to the answer. */
+export type JobSourceCount = {
+  source: string;
+  count: number;
+};
+
+/** Why one source did not answer the search. */
+export type JobSourceFailure = {
+  source: string;
+  /** The reason the source gave (a throttle, a broken request). */
+  reason: string;
+};
+
+/**
+ * How the result was obtained, so the UI can be honest about it.
+ *
+ * `sources` and `failures` are optional: they are additive on the
+ * backend, and a client that talks to an older server simply does not
+ * show the breakdown.
+ */
 export type JobSearchMeta = {
   source: string;
   cached: boolean;
   /** True when the answer comes from an expired cache entry. */
   stale: boolean;
   count: number;
+  /** Every source that answered and how many postings it contributed. */
+  sources?: JobSourceCount[];
+  /** The sources that did not answer, and why they did not. */
+  failures?: JobSourceFailure[];
 };
 
 /** Answer of `POST /api/jobs/search`. */

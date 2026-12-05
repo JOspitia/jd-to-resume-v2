@@ -24,17 +24,19 @@ def _posting(
     job_id: str,
     *,
     title: str = "Senior Python Developer",
+    company: str = "Acme",
     location: str = "Cali, Valle del Cauca",
     minutes_ago: int | None = 60,
+    url: str | None = None,
     description: str | None = None,
     criteria: dict[str, str] | None = None,
 ) -> JobPosting:
     return JobPosting(
         id=job_id,
         title=title,
-        company="Acme",
+        company=company,
         location=location,
-        url=f"https://example.test/{job_id}",
+        url=f"https://example.test/{job_id}" if url is None else url,
         source="fake",
         age_text=None if minutes_ago is None else f"Hace {minutes_ago} minutos",
         posted_at=None if minutes_ago is None else NOW - timedelta(minutes=minutes_ago),
@@ -45,6 +47,10 @@ def _posting(
 
 class FakeProvider:
     provider_name = "fake"
+
+    #: The real providers declare these two: the service reads them.
+    cache_ttl_seconds: int | None = None
+    max_searches_per_hour: int | None = None
 
     def __init__(self, postings=None, error: Exception | None = None, name: str = "fake") -> None:
         self.postings = postings or []
@@ -80,10 +86,31 @@ class FakeClock:
         self.value += seconds
 
 
-def _service(providers, clock: FakeClock | None = None, ttl: float = 300.0) -> JobSearchService:
+class PagingProvider(FakeProvider):
+    """A provider that answers a different page on every offset."""
+
+    def __init__(self, page_size: int = 2, name: str = "paging") -> None:
+        super().__init__(name=name)
+        self.page_size = page_size
+
+    def search(self, query: JobQuery) -> list[JobPosting]:
+        self.queries.append(query)
+        if self.error is not None:
+            raise self.error
+        start = query.start
+        return [_posting(f"{start + index}") for index in range(self.page_size)]
+
+
+def _service(
+    providers,
+    clock: FakeClock | None = None,
+    ttl: float = 300.0,
+    per_provider_limit: int | None = None,
+) -> JobSearchService:
     return JobSearchService(
         providers,
         cache_ttl_seconds=ttl,
+        per_provider_limit=per_provider_limit,
         clock=clock or FakeClock(),
         now=lambda: NOW,
     )
@@ -547,3 +574,269 @@ def test_detail_cache_does_not_cache_a_missing_posting() -> None:
     assert service.get_detail("404") is None
     assert service.get_detail("404") is None
     assert provider.detail_ids == ["404", "404"]
+
+
+# ---------------------------------------------------------------------------
+# Every source answers a search.
+#
+# The chain used to stop at the first provider that answered, so the user
+# only ever saw the offers of LinkedIn and none of the boards that were
+# implemented next to it.
+# ---------------------------------------------------------------------------
+
+
+def test_every_provider_of_the_chain_is_asked() -> None:
+    linkedin = FakeProvider([_posting("1")], name="linkedin_guest")
+    computrabajo = FakeProvider([_posting("2")], name="computrabajo")
+    magneto = FakeProvider([_posting("3")], name="magneto")
+
+    result = _service([linkedin, computrabajo, magneto]).search("dev")
+
+    assert len(linkedin.queries) == 1
+    assert len(computrabajo.queries) == 1
+    assert len(magneto.queries) == 1
+    assert [p.id for p in result.postings] == ["1", "2", "3"]
+
+
+def test_a_failing_provider_does_not_lose_the_search() -> None:
+    failing = FakeProvider(
+        error=JobSearchThrottled("LinkedIn throttled the request (HTTP 429)"),
+        name="linkedin_guest",
+    )
+    working = FakeProvider([_posting("2")], name="computrabajo")
+
+    result = _service([failing, working]).search("dev")
+
+    assert [p.id for p in result.postings] == ["2"]
+    assert result.source == "computrabajo"
+    assert result.failures == (
+        ("linkedin_guest", "LinkedIn throttled the request (HTTP 429)"),
+    )
+
+
+def test_the_result_reports_every_source_and_every_failure() -> None:
+    linkedin = FakeProvider([_posting("1")], name="linkedin_guest")
+    magneto = FakeProvider(
+        error=JobSearchError("Magneto request failed: sin red"), name="magneto"
+    )
+    computrabajo = FakeProvider([_posting("2"), _posting("3")], name="computrabajo")
+
+    result = _service([linkedin, computrabajo, magneto]).search("dev")
+
+    assert result.sources == (("linkedin_guest", 1), ("computrabajo", 2))
+    assert result.failures == (("magneto", "Magneto request failed: sin red"),)
+    # The source of the compatibility field is the first one that answered.
+    assert result.source == "linkedin_guest"
+
+
+def test_the_merged_list_alternates_between_the_sources() -> None:
+    """The list shows the variety of the sources, not thirty cards of the
+    first one."""
+    first = FakeProvider(
+        [_posting("a1"), _posting("a2"), _posting("a3")], name="a"
+    )
+    second = FakeProvider(
+        [_posting("b1"), _posting("b2"), _posting("b3")], name="b"
+    )
+
+    result = _service([first, second]).search("dev")
+
+    assert [p.id for p in result.postings] == ["a1", "b1", "a2", "b2", "a3", "b3"]
+
+
+def test_the_same_posting_of_two_sources_is_reported_once() -> None:
+    """BuscoTrabajo publishes the postings of the other boards: the same
+    offer arrives twice and must be reported once."""
+    first = FakeProvider(
+        [_posting("1", url="https://example.test/oferta?utm=source=a")], name="a"
+    )
+    second = FakeProvider(
+        [_posting("2", url="https://example.test/oferta/")], name="b"
+    )
+
+    result = _service([first, second]).search("dev")
+
+    assert [p.id for p in result.postings] == ["1"]
+    # The first occurrence wins: the chain decides who represents it.
+    assert result.postings[0].id == "1"
+
+
+def test_a_posting_without_a_url_is_deduplicated_by_title_and_company() -> None:
+    first = FakeProvider(
+        [_posting("1", title="Desarrollador Backend", company="Acme", url="")], name="a"
+    )
+    second = FakeProvider(
+        [_posting("2", title="desarrollador  backend", company="ACME", url="")], name="b"
+    )
+
+    result = _service([first, second]).search("dev")
+
+    assert [p.id for p in result.postings] == ["1"]
+
+
+def test_each_provider_contributes_at_most_the_per_provider_limit() -> None:
+    provider = FakeProvider([_posting(str(index)) for index in range(20)], name="a")
+
+    result = _service([provider], per_provider_limit=3).search("dev")
+
+    assert [p.id for p in result.postings] == ["0", "1", "2"]
+
+
+def test_the_per_provider_limit_comes_from_the_environment(monkeypatch) -> None:
+    monkeypatch.setenv("JOB_SEARCH_PER_PROVIDER_LIMIT", "4")
+    provider = FakeProvider([_posting(str(index)) for index in range(10)], name="a")
+    service = JobSearchService([provider], clock=FakeClock(), now=lambda: NOW)
+
+    result = service.search("dev")
+
+    assert len(result.postings) == 4
+
+
+# ---------------------------------------------------------------------------
+# The cache of the providers: a search that was already paid for costs
+# nothing.
+# ---------------------------------------------------------------------------
+
+
+def test_the_second_identical_search_issues_no_request() -> None:
+    provider = FakeProvider([_posting("1")], name="a")
+    service = _service([provider])
+
+    service.search("dev")
+    second = service.search("dev")
+
+    assert len(provider.queries) == 1
+    assert second.cached is True
+
+
+def test_a_provider_with_its_own_ttl_keeps_its_page_longer() -> None:
+    """SerpApi and BuscoTrabajo keep their page half an hour: the global
+    TTL of the service does not shorten it."""
+    provider = FakeProvider([_posting("1")], name="paid")
+    provider.cache_ttl_seconds = 1800
+    clock = FakeClock()
+    service = _service([provider], clock=clock, ttl=60.0)
+
+    service.search("dev")
+    clock.advance(61.0)
+    service.search("dev")
+
+    assert len(provider.queries) == 1
+
+
+def test_the_page_of_a_provider_expires_after_its_own_ttl() -> None:
+    provider = FakeProvider([_posting("1")], name="paid")
+    provider.cache_ttl_seconds = 1800
+    clock = FakeClock()
+    service = _service([provider], clock=clock, ttl=60.0)
+
+    service.search("dev")
+    clock.advance(1801.0)
+    service.search("dev")
+
+    assert len(provider.queries) == 2
+
+
+# ---------------------------------------------------------------------------
+# The hourly budget of a provider: a paid quota cannot be burned by
+# accident.
+# ---------------------------------------------------------------------------
+
+
+def test_the_hourly_budget_skips_the_provider_and_reports_it() -> None:
+    paid = FakeProvider([_posting("1")], name="paid")
+    paid.max_searches_per_hour = 1
+    free = FakeProvider([_posting("2")], name="free")
+    clock = FakeClock()
+    service = _service([paid, free], clock=clock, ttl=60.0)
+
+    service.search("dev")
+    clock.advance(61.0)  # the pages expire
+    result = service.search("dev")
+
+    # The provider over its budget is not asked: nothing is spent.
+    assert len(paid.queries) == 1
+    assert len(free.queries) == 2
+    assert result.failures == (("paid", "hourly budget exhausted (1 per hour)"),)
+    assert [p.id for p in result.postings] == ["2"]
+
+
+def test_a_provider_served_from_the_cache_does_not_consume_the_budget() -> None:
+    provider = FakeProvider([_posting("1")], name="paid")
+    provider.max_searches_per_hour = 1
+    service = _service([provider])
+
+    service.search("dev")
+    second = service.search("dev")
+
+    assert len(provider.queries) == 1
+    assert second.failures == ()
+    assert second.cached is True
+
+
+def test_the_budget_of_a_provider_is_emptied_after_an_hour() -> None:
+    provider = FakeProvider([_posting("1")], name="paid")
+    provider.max_searches_per_hour = 1
+    clock = FakeClock()
+    service = _service([provider], clock=clock, ttl=60.0)
+
+    service.search("dev")
+    clock.advance(61.0)
+    service.search("dev")
+    # The budget of the hour is spent: the provider is not asked again.
+    assert len(provider.queries) == 1
+
+    clock.advance(3601.0)
+    service.search("dev")
+
+    # The hour is over: the budget is empty again.
+    assert len(provider.queries) == 2
+
+
+# ---------------------------------------------------------------------------
+# The accumulation: "Cargar más" asks for more, it does not start over.
+# ---------------------------------------------------------------------------
+
+
+def test_load_more_accumulates_the_pages_of_the_providers() -> None:
+    provider = PagingProvider()
+    service = _service([provider])
+
+    first = service.search("dev")
+    second = service.search("dev", start=2)
+    third = service.search("dev", start=4)
+
+    assert [p.id for p in first.postings] == ["0", "1"]
+    assert [p.id for p in second.postings] == ["0", "1", "2", "3"]
+    assert [p.id for p in third.postings] == ["0", "1", "2", "3", "4", "5"]
+    # Every provider continues from the offset it reached.
+    assert [query.start for query in provider.queries] == [0, 2, 4]
+
+
+def test_a_fresh_search_resets_the_accumulation() -> None:
+    provider = PagingProvider()
+    provider.cache_ttl_seconds = 0
+    service = _service([provider])
+
+    service.search("dev")
+    service.search("dev", start=2)
+    fresh = service.search("dev")
+
+    assert [p.id for p in fresh.postings] == ["0", "1"]
+    # The fresh search asks every provider for its first page again.
+    assert provider.queries[-1].start == 0
+
+
+def test_a_provider_that_answers_with_nothing_stops_contributing() -> None:
+    empty = FakeProvider([], name="empty")
+    empty.cache_ttl_seconds = 0
+    working = FakeProvider([_posting("2")], name="working")
+    service = _service([empty, working])
+
+    result = service.search("dev")
+    assert result.sources == (("empty", 0), ("working", 1))
+
+    more = service.search("dev", start=1)
+    # The empty provider stays at its offset: it has nothing to offer.
+    assert [query.start for query in empty.queries] == [0, 0]
+    assert [p.id for p in more.postings] == ["2"]

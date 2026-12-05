@@ -299,6 +299,15 @@ class LinkedInGuestJobProvider:
 
     provider_name = "linkedin_guest"
 
+    #: How long the page of this provider stays in the cache of the
+    #: service, in seconds. ``None`` means "the global TTL of the
+    #: service".
+    cache_ttl_seconds: int | None = None
+
+    #: How many searches this provider may be asked for per hour.
+    #: ``None`` means "no limit": the board throttles itself.
+    max_searches_per_hour: int | None = None
+
     def __init__(
         self,
         fetch: Callable[[str], str] | None = None,

@@ -73,13 +73,40 @@ class JobPostingOut(BaseModel):
     )
 
 
+class JobSourceCount(BaseModel):
+    """How many postings one source contributed to the answer."""
+
+    source: str
+    count: int
+
+
+class JobSourceFailure(BaseModel):
+    """Why one source did not answer the search.
+
+    The reason is the one the source gave (a throttle, a broken
+    request), so the UI can say what happened instead of pretending
+    the source had nothing to offer.
+    """
+
+    source: str
+    reason: str
+
+
 class JobSearchMeta(BaseModel):
-    """How the result was obtained, so the UI can be honest about it."""
+    """How the result was obtained, so the UI can be honest about it.
+
+    ``source`` names the first source that answered; ``sources`` names
+    every source that answered and how many postings each of them
+    contributed, and ``failures`` names the sources that did not answer
+    and why.
+    """
 
     source: str
     cached: bool
     stale: bool
     count: int
+    sources: list[JobSourceCount] = Field(default_factory=list)
+    failures: list[JobSourceFailure] = Field(default_factory=list)
 
 
 class JobSearchResponse(BaseModel):
@@ -216,6 +243,8 @@ __all__ = [
     "JobSearchMeta",
     "JobSearchRequest",
     "JobSearchResponse",
+    "JobSourceCount",
+    "JobSourceFailure",
     "LanguageFilter",
     "ModalityFilter",
     "NewPostingOut",
