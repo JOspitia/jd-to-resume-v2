@@ -14,7 +14,10 @@ import pytest
 
 sys.path.insert(0, ".")
 
-from application.services.job_search_service import JobSearchService
+from application.services.job_search_service import (
+    DEFAULT_PER_PROVIDER_LIMIT,
+    JobSearchService,
+)
 from domain.job_posting import JobPosting, JobQuery, JobSearchError, JobSearchThrottled
 
 NOW = datetime(2026, 12, 4, 12, 0, 0)
@@ -465,6 +468,25 @@ def test_the_prescore_uses_the_criteria_of_the_posting() -> None:
     assert component.value == 0.0
 
 
+def test_the_prescore_reads_the_description_the_listing_carries() -> None:
+    """BuscoTrabajo and Get on Board publish the description in the
+    listing: the requirements of the posting are then really known."""
+    provider = FakeProvider(
+        [
+            _posting(
+                "1",
+                title="Desarrollador Backend",
+                description="Buscamos alguien con Laravel y PHP.",
+            )
+        ]
+    )
+    result = _service([provider]).search("dev", cv_text=CV_TEXT)
+
+    prescore = result.prescores[0]
+    assert prescore.matched_keywords == ()
+    assert prescore.missing_keywords == ("laravel", "php")
+
+
 def test_a_posting_without_criteria_has_no_criteria_component() -> None:
     provider = FakeProvider([_posting("1", title="Desarrollador Backend")])
     result = _service([provider]).search("dev", cv_text="Desarrollador junior con Python")
@@ -680,6 +702,50 @@ def test_each_provider_contributes_at_most_the_per_provider_limit() -> None:
     result = _service([provider], per_provider_limit=3).search("dev")
 
     assert [p.id for p in result.postings] == ["0", "1", "2"]
+
+
+def test_the_default_per_provider_limit_is_25() -> None:
+    """Ten was too short: a common role yields dozens of postings and the
+    good matches were cut off at the end of the list."""
+    assert DEFAULT_PER_PROVIDER_LIMIT == 25
+
+    provider = FakeProvider([_posting(str(index)) for index in range(40)], name="a")
+
+    result = _service([provider]).search("dev")
+
+    assert len(result.postings) == 25
+
+
+def test_the_search_can_ask_for_another_per_provider_limit() -> None:
+    """The user chooses how many postings per source the list shows."""
+    provider = FakeProvider([_posting(str(index)) for index in range(40)], name="a")
+
+    result = _service([provider]).search("dev", per_provider_limit=10)
+
+    assert len(result.postings) == 10
+
+
+def test_an_invalid_per_provider_limit_is_ignored() -> None:
+    """A typo must not empty the list: the limit of the service wins."""
+    provider = FakeProvider([_posting(str(index)) for index in range(40)], name="a")
+
+    result = _service([provider], per_provider_limit=5).search("dev", per_provider_limit=0)
+
+    assert len(result.postings) == 5
+
+
+def test_a_bigger_limit_is_served_from_the_page_that_was_already_paid_for() -> None:
+    """The limit is a cap of what the list shows, not of what was paid
+    for: asking for more postings must not cost another request."""
+    provider = FakeProvider([_posting(str(index)) for index in range(30)], name="a")
+    service = _service([provider], per_provider_limit=10)
+
+    first = service.search("dev")
+    second = service.search("dev", per_provider_limit=30)
+
+    assert len(first.postings) == 10
+    assert len(second.postings) == 30
+    assert len(provider.queries) == 1
 
 
 def test_the_per_provider_limit_comes_from_the_environment(monkeypatch) -> None:

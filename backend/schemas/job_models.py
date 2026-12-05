@@ -34,6 +34,15 @@ class JobSearchRequest(BaseModel):
         default=None, description="CV to score the postings against (from POST /api/jobs/cv)"
     )
     sort: SortOrder = Field(default="recent", description="Ordering of the result list")
+    per_provider_limit: Optional[int] = Field(
+        default=None,
+        gt=0,
+        le=100,
+        description=(
+            "How many postings each source contributes to the page "
+            "(the default of the service is 25)"
+        ),
+    )
 
     @field_validator("keywords")
     @classmethod

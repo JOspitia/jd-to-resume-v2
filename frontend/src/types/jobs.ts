@@ -69,6 +69,27 @@ export const JOB_SORT_OPTIONS: { id: JobSortOrder; label: string }[] = [
   { id: 'match', label: 'Mayor match primero' },
 ];
 
+/**
+ * How many postings each source contributes to the page.
+ *
+ * Ten was too short: a common role yields dozens of postings and the
+ * good matches were cut off at the end of the list.
+ */
+export type JobPerProviderLimit = 10 | 25 | 50;
+
+/** The default number of postings per source. */
+export const JOB_DEFAULT_PER_PROVIDER_LIMIT: JobPerProviderLimit = 25;
+
+/** The limits the UI offers (one posting count per source). */
+export const JOB_PER_PROVIDER_LIMIT_OPTIONS: {
+  id: JobPerProviderLimit;
+  label: string;
+}[] = [
+  { id: 10, label: '10 por fuente' },
+  { id: 25, label: '25 por fuente' },
+  { id: 50, label: '50 por fuente' },
+];
+
 /** Human-readable label of the modality the backend detected. */
 export const JOB_MODALITY_LABELS: Record<string, string> = {
   remote: 'Remoto',
@@ -97,8 +118,14 @@ export const JOB_ENGLISH_LEVEL_LABELS: Record<string, string> = {
 /**
  * Deterministic pre-score of one posting against the uploaded CV.
  *
- * It is a ranking hint (keyword overlap), not a judgement: the deep
+ * It is a ranking hint, not a judgement: it measures the requirements
+ * of the posting (the technologies and the concrete skills of its title,
+ * of its criteria and of its description) that the CV covers. The deep
  * match is what explains the fit.
+ *
+ * `matched_keywords` are the requirements the CV covers and
+ * `missing_keywords` the ones it lacks: they are requirements, never
+ * the words of the title.
  */
 export type JobPrescore = {
   score: number;
@@ -173,6 +200,13 @@ export type JobSearchRequest = {
   modality?: JobModalityFilter;
   cv_id?: string;
   sort?: JobSortOrder;
+  /**
+   * How many postings each source contributes to the page.
+   *
+   * It is mandatory: the control of the form always sends it, and a
+   * request without it would silently use the default of the server.
+   */
+  per_provider_limit: number;
 };
 
 /** Answer of `POST /api/jobs/cv`. */

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import {
   JobsApiError,
@@ -12,6 +12,7 @@ import {
   uploadCv,
 } from '../lib/jobsApi';
 import {
+  JOB_DEFAULT_PER_PROVIDER_LIMIT,
   JOB_FRESHNESS_OPTIONS,
   type JobFreshnessId,
   type JobLanguageFilter,
@@ -189,6 +190,38 @@ function freshnessIdFor(seconds: number | null): JobFreshnessId {
   return covering.length > 0 ? covering[0].id : 'any';
 }
 
+/**
+ * How many postings each source contributes to the page.
+ *
+ * The control lives in the form and the request lives in the hook, and
+ * the two are siblings in the tree: the tab renders the form and calls
+ * the hook, so a prop would have to travel through the tab. The value
+ * therefore lives in this tiny store — the form writes it, the hook
+ * reads it when it builds the request.
+ */
+let perProviderLimit: number = JOB_DEFAULT_PER_PROVIDER_LIMIT;
+const perProviderLimitListeners = new Set<() => void>();
+
+/** Notifies the subscribers when the limit changes. */
+export function subscribePerProviderLimit(listener: () => void): () => void {
+  perProviderLimitListeners.add(listener);
+  return () => {
+    perProviderLimitListeners.delete(listener);
+  };
+}
+
+/** The limit the user chose. */
+export function getPerProviderLimit(): number {
+  return perProviderLimit;
+}
+
+/** Records the limit the user chose. */
+export function setPerProviderLimit(value: number): void {
+  if (value === perProviderLimit) return;
+  perProviderLimit = value;
+  perProviderLimitListeners.forEach((listener) => listener());
+}
+
 export function useJobSearch() {
   // === CV upload ===
 
@@ -218,6 +251,17 @@ export function useJobSearch() {
    * there is no CV, because the backend rejects `sort=match` without one.
    */
   const [sort, setSort] = useState<JobSortOrder>('match');
+  /**
+   * How many postings each source contributes to the page.
+   *
+   * It lives in a tiny shared store (see above): the control is in the
+   * form and the request is built here.
+   */
+  const perProviderLimit = useSyncExternalStore(
+    subscribePerProviderLimit,
+    getPerProviderLimit,
+    getPerProviderLimit,
+  );
 
   // === Results ===
 
@@ -313,6 +357,7 @@ export function useJobSearch() {
       language,
       modality,
       sort: cvId && sort === 'match' ? 'match' : 'recent',
+      per_provider_limit: perProviderLimit,
     };
 
     const trimmedLocation = location.trim();
@@ -345,7 +390,7 @@ export function useJobSearch() {
         setCvLanguage(null);
       }
     }
-  }, [cvId, freshness, keywords, language, location, modality, sort]);
+  }, [cvId, freshness, keywords, language, location, modality, perProviderLimit, sort]);
 
   /**
    * "Cargar más": asks the backend for the next page of the same query.
@@ -379,6 +424,7 @@ export function useJobSearch() {
       modality,
       sort: cvId && sort === 'match' ? 'match' : 'recent',
       start: nextStart,
+      per_provider_limit: perProviderLimit,
     };
 
     const trimmedLocation = location.trim();
@@ -416,6 +462,7 @@ export function useJobSearch() {
     location,
     modality,
     nextStart,
+    perProviderLimit,
     postings.length,
     sort,
   ]);
@@ -664,6 +711,7 @@ export function useJobSearch() {
     setLanguage('any');
     setModality('any');
     setSort('match');
+    setPerProviderLimit(JOB_DEFAULT_PER_PROVIDER_LIMIT);
     setStatus('idle');
     setError(null);
     setPostings([]);
@@ -729,6 +777,7 @@ export function useJobSearch() {
     setModality,
     sort,
     setSort,
+    perProviderLimit,
     // Results
     status,
     error,

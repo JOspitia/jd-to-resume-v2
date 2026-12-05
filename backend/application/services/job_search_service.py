@@ -55,7 +55,20 @@ Pre-score and ordering
 The pre-score (:func:`domain.job_prescore.prescore_title`) is computed
 *after* the cache lookup, from the CV text the caller passes in. The
 cache key stays the query alone, so ranking a list by match never costs
-another provider request.
+another provider request. The pre-score reads the description only when
+the provider already carried it in the listing: the detail of a posting
+is the scarce resource of a provider and it is never fetched for the
+whole list.
+
+How many postings per source
+-----------------------------
+The page of a provider is capped by the per-provider limit: the
+constructor wins over the environment, and the environment wins over the
+default. A search may ask for another limit (``per_provider_limit``),
+which wins over both: the user chooses how many postings per source the
+list shows. The cap is applied when the page is *used*, not when it is
+cached, so a bigger limit is served from the page that was already paid
+for instead of costing another request.
 """
 
 from __future__ import annotations
@@ -84,7 +97,10 @@ SORT_MATCH = "match"
 _SORTS = (SORT_RECENT, SORT_MATCH)
 
 #: How many postings one provider contributes to a page of the result.
-DEFAULT_PER_PROVIDER_LIMIT = 10
+#:
+#: Ten was too short: a common role yields dozens of postings and the
+#: good matches were cut off at the end of the list.
+DEFAULT_PER_PROVIDER_LIMIT = 25
 
 #: The environment variable that sets the per-provider limit.
 PER_PROVIDER_LIMIT_ENV = "JOB_SEARCH_PER_PROVIDER_LIMIT"
@@ -254,6 +270,7 @@ class JobSearchService:
         modality: str = MODALITY_ANY,
         cv_text: str | None = None,
         sort: str = SORT_RECENT,
+        per_provider_limit: int | None = None,
     ) -> JobSearchResult:
         """Search postings and order them.
 
@@ -272,6 +289,11 @@ class JobSearchService:
         ``0`` is a fresh search (the accumulation starts over) and a
         positive value asks every provider for the page that follows
         the one it delivered.
+
+        ``per_provider_limit`` is how many postings one provider
+        contributes to this page. It wins over the limit of the service
+        (and over the environment); a value that is not a positive
+        number is ignored.
 
         The freshness window is rounded up to the bucket the boards
         expose (see :mod:`domain.job_freshness`), so "the last hour"
@@ -322,6 +344,7 @@ class JobSearchService:
         failures: list[tuple[str, str]] = []
         last_error: JobSearchError | None = None
         fetched = False
+        limit = self._limit_for(per_provider_limit)
 
         for provider in self._providers:
             name = provider.provider_name
@@ -337,24 +360,28 @@ class JobSearchService:
             cached = self._page_cache.get(page_key)
             ttl = self._provider_ttl(provider)
             if cached is not None and (timestamp - cached[0]) < ttl:
-                # The page was already paid for: it costs nothing.
-                postings = list(cached[1])
+                # The page was already paid for: it costs nothing. The
+                # limit is applied now, not when it was cached: asking
+                # for more postings is served from the same page.
+                postings = list(cached[1])[:limit]
             else:
-                limit = getattr(provider, "max_searches_per_hour", None)
-                if limit is not None and self._budget_used(name, timestamp) >= limit:
+                budget = getattr(provider, "max_searches_per_hour", None)
+                if budget is not None and self._budget_used(name, timestamp) >= budget:
                     # The provider is over its budget: it is not asked,
                     # so nothing is spent.
-                    failures.append((name, f"hourly budget exhausted ({limit} per hour)"))
+                    failures.append((name, f"hourly budget exhausted ({budget} per hour)"))
                     continue
                 self._budget_spend(name, timestamp)
                 try:
-                    raw = provider.search(replace(query, start=offset))
+                    raw = list(provider.search(replace(query, start=offset)))
                 except (JobSearchThrottled, JobSearchError) as exc:
                     last_error = exc
                     failures.append((name, str(exc)))
                     continue
-                postings = list(raw)[: self._per_provider_limit]
-                self._page_cache[page_key] = (timestamp, postings)
+                postings = raw[:limit]
+                # The whole page is cached: the limit is a cap of what
+                # the list shows, not a cap of what was paid for.
+                self._page_cache[page_key] = (timestamp, raw)
                 fetched = True
 
             pages.append((name, postings))
@@ -454,6 +481,17 @@ class JobSearchService:
 
     # -- internals ----------------------------------------------------------
 
+    def _limit_for(self, override: int | None) -> int:
+        """Return how many postings one provider contributes to a page.
+
+        The limit of the search wins over the limit of the service (and
+        over the environment). A value that is not a positive number is
+        ignored: a typo must not empty the list.
+        """
+        if override is not None and override > 0:
+            return override
+        return self._per_provider_limit
+
     def _provider_ttl(self, provider: JobSearchProvider) -> float:
         """Return how long the page of a provider stays cached.
 
@@ -535,9 +573,16 @@ class JobSearchService:
 
         # The pre-score is computed here, after the cache lookup, so a
         # ranked list costs no extra provider request. The criteria the
-        # board published feed the criteria component of the composite.
+        # board published feed the criteria component of the composite,
+        # and the description feeds the requirements — but only when the
+        # provider already carried it in the listing.
         prescores = tuple(
-            prescore_title(posting.title, cv_text, criteria=posting.criteria)
+            prescore_title(
+                posting.title,
+                cv_text,
+                criteria=posting.criteria,
+                description=posting.description,
+            )
             for posting in kept
         )
         if sort == SORT_MATCH:

@@ -275,6 +275,8 @@ def build_jobs_router(
             search_kwargs["cv_text"] = cv_text
         if payload.sort != SORT_RECENT:
             search_kwargs["sort"] = payload.sort
+        if payload.per_provider_limit is not None:
+            search_kwargs["per_provider_limit"] = payload.per_provider_limit
 
         try:
             # The providers do blocking HTTP; keep the event loop free.
