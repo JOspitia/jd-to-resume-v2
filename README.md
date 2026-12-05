@@ -868,6 +868,10 @@ Crea `backend/.env` con lo que necesites. El sistema funciona con sólo Gemini; 
 | `JOB_SEARCH_ENABLED` | No | `1` (default) \| `0` apaga la búsqueda de vacantes: no se registra ningún proveedor y la búsqueda responde **503**. |
 | `JOB_SEARCH_PROVIDERS` | No | Cadena de proveedores de vacantes, en orden de consulta: `linkedin_guest,computrabajo,magneto,getonboard,buscotrabajo` (default). Los nombres desconocidos se ignoran. `serpapi` requiere `SERPAPI_API_KEY`. |
 | `SERPAPI_API_KEY` | No | API key de SerpApi. Habilita el proveedor de **Google Jobs** (opt-in con `JOB_SEARCH_PROVIDERS=serpapi`). Sin la key, ese proveedor no se construye. |
+
+La investigación completa —fichas por plataforma con el markup real, los proyectos
+open source que se compararon, las decisiones de diseño y un checklist para evaluar
+una fuente nueva— está en **[docs/research-vacancy-sources.md](docs/research-vacancy-sources.md)**.
 | `JOBS_CACHE_TTL_SECONDS` | No | TTL de la caché de resultados y de detalles de vacantes, en segundos. Default `300`. |
 | `JOB_ALERTS_ENABLED` | No | `1` (default) \| `0` apaga el polling de las alertas de vacantes nuevas. |
 | `JOB_ALERT_POLL_INTERVAL_SECONDS` | No | Piso del polling: segundos mínimos entre dos consultas de la misma búsqueda guardada. Default `3600` (una hora). |
