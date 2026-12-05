@@ -51,9 +51,13 @@ def _posting(
 class FakeProvider:
     provider_name = "fake"
 
-    #: The real providers declare these two: the service reads them.
+    #: The real providers declare these: the service reads them.
     cache_ttl_seconds: int | None = None
     max_searches_per_hour: int | None = None
+    #: How many details of its postings the provider tolerates per
+    #: search. Zero: a fake is never asked for a detail unless the test
+    #: says so.
+    detail_fetch_budget: int = 0
 
     def __init__(self, postings=None, error: Exception | None = None, name: str = "fake") -> None:
         self.postings = postings or []
@@ -72,6 +76,37 @@ class FakeProvider:
         self.detail_ids.append(job_id)
         if self.error is not None:
             raise self.error
+        for posting in self.postings:
+            if posting.id == job_id:
+                return posting
+        return None
+
+
+class DetailProvider(FakeProvider):
+    """A provider that can afford a detail and publishes one.
+
+    The details it publishes are the ones of the search: a listing that
+    carries no description, and a detail that carries it.
+    """
+
+    def __init__(
+        self,
+        postings=None,
+        details: dict[str, JobPosting] | None = None,
+        *,
+        name: str = "fake",
+        detail_error: Exception | None = None,
+    ) -> None:
+        super().__init__(postings=postings, name=name)
+        self.details = dict(details or {})
+        self.detail_error = detail_error
+
+    def get_detail(self, job_id: str) -> JobPosting | None:
+        self.detail_ids.append(job_id)
+        if self.detail_error is not None:
+            raise self.detail_error
+        if job_id in self.details:
+            return self.details[job_id]
         for posting in self.postings:
             if posting.id == job_id:
                 return posting
@@ -906,3 +941,232 @@ def test_a_provider_that_answers_with_nothing_stops_contributing() -> None:
     # The empty provider stays at its offset: it has nothing to offer.
     assert [query.start for query in empty.queries] == [0, 0]
     assert [p.id for p in more.postings] == ["2"]
+
+
+# ---------------------------------------------------------------------------
+# The detail of a posting.
+#
+# The description of a posting is where its requirements live, and the
+# listing of a board usually does not publish it: a posting whose
+# requirements could not be read is scored from its title alone and
+# looks like a bad match when it is a perfect one. The detail is the
+# scarce resource of a provider though (LinkedIn answers 429 on the
+# third detail call), so every provider declares how many details it
+# tolerates per search and the service never asks for more.
+# ---------------------------------------------------------------------------
+
+
+def test_a_search_with_a_cv_enriches_at_most_the_budget_of_the_provider() -> None:
+    provider = DetailProvider([_posting(str(index)) for index in range(10)])
+    provider.detail_fetch_budget = 3
+
+    result = _service([provider]).search("dev", cv_text=CV_TEXT)
+
+    assert len(provider.detail_ids) == 3
+    # The list is complete: the enrichment never hides a posting.
+    assert len(result.postings) == 10
+
+
+def test_a_provider_without_a_detail_budget_is_never_asked_for_a_detail() -> None:
+    provider = DetailProvider([_posting("1")])
+    provider.detail_fetch_budget = 0
+
+    _service([provider]).search("dev", cv_text=CV_TEXT)
+
+    assert provider.detail_ids == []
+
+
+def test_a_search_without_a_cv_asks_for_no_detail() -> None:
+    """There is nothing to score: no detail is worth a request."""
+    provider = DetailProvider([_posting("1")])
+    provider.detail_fetch_budget = 5
+
+    _service([provider]).search("dev")
+
+    assert provider.detail_ids == []
+
+
+def test_the_enrichment_picks_the_postings_with_the_best_cheap_score_first() -> None:
+    """The budget goes to the postings that look closest to the CV."""
+    provider = DetailProvider(
+        [
+            _posting("ruby", title="Ruby on Rails Engineer"),
+            _posting("javascript", title="JavaScript Developer"),
+            _posting("python", title="Python Developer"),
+        ]
+    )
+    provider.detail_fetch_budget = 1
+
+    _service([provider]).search("dev", cv_text=CV_TEXT)
+
+    assert provider.detail_ids == ["python"]
+
+
+def test_a_posting_whose_cheap_score_is_zero_is_the_last_candidate() -> None:
+    provider = DetailProvider(
+        [
+            _posting("contador", title="Contador"),
+            _posting("javascript", title="JavaScript Developer"),
+            _posting("python", title="Python Developer"),
+        ]
+    )
+    provider.detail_fetch_budget = 2
+
+    _service([provider]).search("dev", cv_text=CV_TEXT)
+
+    # The two postings that look like the CV are asked for first; the
+    # one that does not look like it at all is the last candidate.
+    assert provider.detail_ids == ["python", "javascript"]
+
+
+def test_a_failing_detail_does_not_lose_the_search_and_is_reported() -> None:
+    provider = DetailProvider(
+        [_posting("1", title="Python Developer")],
+        name="computrabajo",
+        detail_error=JobSearchThrottled("Computrabajo throttled the request (HTTP 429)."),
+    )
+    provider.detail_fetch_budget = 1
+
+    result = _service([provider]).search("dev", cv_text=CV_TEXT)
+
+    # The search is not lost: the posting keeps its title-only score.
+    assert [p.id for p in result.postings] == ["1"]
+    assert result.prescores[0] is not None
+    assert result.scored_with_description == frozenset()
+    assert result.failures == (
+        ("computrabajo", "Computrabajo throttled the request (HTTP 429)."),
+    )
+
+
+def test_the_total_detail_requests_of_a_search_are_bounded_by_the_budgets() -> None:
+    first = DetailProvider([_posting(str(index)) for index in range(30)], name="a")
+    first.detail_fetch_budget = 12
+    second = DetailProvider([_posting(f"b{index}") for index in range(30)], name="b")
+    second.detail_fetch_budget = 0
+
+    _service([first, second]).search("dev", cv_text=CV_TEXT)
+
+    # Twelve today: only Computrabajo can afford a detail.
+    assert len(first.detail_ids) == 12
+    assert len(second.detail_ids) == 0
+    assert len(first.detail_ids) + len(second.detail_ids) == 12
+
+
+def test_the_score_of_an_enriched_posting_uses_the_description() -> None:
+    """The requirements of the posting live in its description: the
+    score of an enriched posting knows them."""
+    provider = DetailProvider([_posting("1", title="Desarrollador Backend")])
+    provider.detail_fetch_budget = 1
+    provider.details["1"] = _posting(
+        "1", title="Desarrollador Backend", description="Buscamos alguien con Laravel y PHP."
+    )
+
+    result = _service([provider]).search("dev", cv_text=CV_TEXT)
+
+    prescore = result.prescores[0]
+    assert prescore.missing_keywords == ("laravel", "php")
+
+
+def test_the_result_says_which_postings_were_scored_with_the_description() -> None:
+    provider = DetailProvider([_posting("1", title="Desarrollador Backend")])
+    provider.detail_fetch_budget = 1
+    provider.details["1"] = _posting(
+        "1", title="Desarrollador Backend", description="Buscamos alguien con Laravel y PHP."
+    )
+
+    result = _service([provider]).search("dev", cv_text=CV_TEXT)
+
+    assert result.scored_with_description == frozenset({"1"})
+
+
+def test_a_posting_scored_with_its_title_alone_is_not_in_the_set() -> None:
+    """The card must say that the estimate saw no description: it may
+    understate the match."""
+    provider = DetailProvider([_posting("1", title="Desarrollador Backend")])
+    provider.detail_fetch_budget = 0
+
+    result = _service([provider]).search("dev", cv_text=CV_TEXT)
+
+    assert result.scored_with_description == frozenset()
+
+
+def test_a_posting_whose_listing_carries_a_description_is_scored_with_it() -> None:
+    """BuscoTrabajo and Get on Board publish the description in the
+    listing: their score was measured with it."""
+    provider = DetailProvider(
+        [_posting("1", title="Desarrollador Backend", description="Laravel y PHP.")]
+    )
+
+    result = _service([provider]).search("dev", cv_text=CV_TEXT)
+
+    assert result.scored_with_description == frozenset({"1"})
+
+
+def test_the_detail_of_the_enrichment_is_cached_for_the_posting_opened_later() -> None:
+    """Opening a posting afterwards must cost nothing: the detail was
+    already paid for during the search."""
+    provider = DetailProvider([_posting("1")])
+    provider.detail_fetch_budget = 1
+    provider.details["1"] = _posting("1", description="Buscamos alguien con Laravel y PHP.")
+
+    service = _service([provider])
+    service.search("dev", cv_text=CV_TEXT)
+    detail = service.get_detail("1")
+
+    assert detail is not None
+    assert detail.description == "Buscamos alguien con Laravel y PHP."
+    assert provider.detail_ids == ["1"]
+
+
+def test_a_provider_over_its_hourly_budget_is_not_asked_for_a_detail() -> None:
+    provider = DetailProvider([_posting("1")])
+    provider.detail_fetch_budget = 5
+    provider.max_searches_per_hour = 1
+
+    _service([provider]).search("dev", cv_text=CV_TEXT)
+
+    # The provider spent its one search of the hour: it is not asked
+    # for a detail either.
+    assert provider.detail_ids == []
+
+
+def test_a_provider_with_budget_left_is_asked_for_its_details() -> None:
+    provider = DetailProvider([_posting("1")])
+    provider.detail_fetch_budget = 5
+    provider.max_searches_per_hour = 10
+
+    _service([provider]).search("dev", cv_text=CV_TEXT)
+
+    assert provider.detail_ids == ["1"]
+
+
+def test_the_detail_of_a_provider_is_not_asked_twice_in_the_same_search() -> None:
+    """The same posting must not cost two requests: the detail is read
+    from the cache of the service."""
+    provider = DetailProvider([_posting("1")])
+    provider.detail_fetch_budget = 5
+    provider.details["1"] = _posting("1", description="Laravel y PHP.")
+
+    service = _service([provider])
+    service.search("dev", cv_text=CV_TEXT)
+    service.search("dev", cv_text=CV_TEXT)
+
+    assert provider.detail_ids == ["1"]
+
+
+def test_the_real_providers_declare_their_detail_budget() -> None:
+    """Only Computrabajo can afford a detail: its listing is fast and
+    it does not throttle."""
+    from adapters.jobs.buscotrabajo_provider import BuscoTrabajoJobProvider
+    from adapters.jobs.computrabajo_provider import ComputrabajoJobProvider
+    from adapters.jobs.getonboard_provider import GetOnBoardJobProvider
+    from adapters.jobs.linkedin_guest_provider import LinkedInGuestJobProvider
+    from adapters.jobs.magneto_provider import MagnetoJobProvider
+    from adapters.jobs.serpapi_provider import SerpApiJobProvider
+
+    assert ComputrabajoJobProvider.detail_fetch_budget == 12
+    assert LinkedInGuestJobProvider.detail_fetch_budget == 0
+    assert MagnetoJobProvider.detail_fetch_budget == 0
+    assert GetOnBoardJobProvider.detail_fetch_budget == 0
+    assert BuscoTrabajoJobProvider.detail_fetch_budget == 0
+    assert SerpApiJobProvider.detail_fetch_budget == 0

@@ -343,6 +343,13 @@ class BuscoTrabajoJobProvider:
     #: requests, and a search of the user must not spend it all.
     max_searches_per_hour: int | None = 10
 
+    #: How many details of its postings this provider tolerates per
+    #: search.
+    #:
+    #: Zero: the listing of the API already carries the description of
+    #: every posting, so a detail would buy nothing.
+    detail_fetch_budget: int = 0
+
     def __init__(
         self,
         fetch: Callable[[str], str] | None = None,

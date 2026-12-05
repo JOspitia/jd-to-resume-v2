@@ -215,17 +215,22 @@ from application.services.job_alert_service import (
     DEFAULT_POLL_INTERVAL_SECONDS,
     JobAlertService,
 )
+from application.services.job_cache_store import JobCacheStore
 from application.services.job_match_service import JobMatchService
 from application.services.job_search_service import JobSearchService
 from application.services.saved_search_store import SavedSearchStore
 from routes.jobs_router import build_jobs_router
 
 try:
-    _jobs_cache_ttl = float(os.getenv("JOBS_CACHE_TTL_SECONDS", "300"))
+    _jobs_cache_ttl = float(os.getenv("JOBS_CACHE_TTL_SECONDS", "3600"))
 except ValueError:
-    _jobs_cache_ttl = 300.0
+    _jobs_cache_ttl = 3600.0
+_job_cache_store = JobCacheStore(_JOBS_DB_PATH)
 _job_search_service = JobSearchService(
-    build_job_search_providers(), cache_ttl_seconds=_jobs_cache_ttl
+    build_job_search_providers(),
+    cache_ttl_seconds=_jobs_cache_ttl,
+    per_provider_limit=50,
+    cache_store=_job_cache_store,
 )
 # The CV text lives only in memory, between the upload and the match.
 _cv_text_store = CvTextStore()

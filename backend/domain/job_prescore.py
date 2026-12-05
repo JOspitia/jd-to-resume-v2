@@ -23,8 +23,10 @@ What the posting asks for
 The component that carries the weight is the **requirements coverage**:
 the technologies and the concrete skills the posting asks for, taken from
 its title, from its criteria and from its description — the description
-only when the provider already carries it in the listing (BuscoTrabajo
-and Get on Board do, LinkedIn and Computrabajo do not).
+when the provider carries it in the listing (BuscoTrabajo and Get on
+Board do) or when the service fetched it from the detail of the
+posting (Computrabajo, whose listing publishes none). LinkedIn
+publishes neither, and its detail is not worth the request it costs.
 
 The score of the component is the fraction of those requirements the CV
 covers. It measures what the posting *asks for*, not how long its title
@@ -189,14 +191,19 @@ _ROLE_FAMILIES: dict[str, str] = {
     "developer": "dev", "developers": "dev", "desarrollador": "dev",
     "desarrolladora": "dev", "programador": "dev", "programadora": "dev",
     "ingeniero": "dev", "ingeniera": "dev", "engineer": "dev",
-    "engineers": "dev", "software": "dev",
+    "engineers": "dev", "software": "dev", "backend": "dev",
+    "frontend": "dev", "fullstack": "dev", "web": "dev", "mobile": "dev",
+    "movil": "dev", "sistemas": "dev", "systems": "dev",
+    "computacion": "dev", "informatica": "dev", "arquitecto": "dev",
+    "architect": "dev", "tech": "dev",
     "analyst": "analyst", "analysts": "analyst", "analista": "analyst",
     "analistas": "analyst", "scientist": "data", "cientifico": "data",
-    "cientifica": "data",
+    "cientifica": "data", "data": "data", "bi": "data",
     "designer": "design", "designers": "design", "disenador": "design",
-    "disenadora": "design",
+    "disenadora": "design", "ux": "design", "ui": "design",
     "tester": "qa", "testers": "qa", "qa": "qa",
-    "devops": "devops", "sre": "devops",
+    "devops": "devops", "sre": "devops", "cloud": "devops",
+    "infraestructura": "devops", "infrastructure": "devops",
     "sales": "sales", "comercial": "sales", "vendedor": "sales",
     "vendedora": "sales",
     "marketing": "marketing", "mercadeo": "marketing",
@@ -206,7 +213,10 @@ _ROLE_FAMILIES: dict[str, str] = {
     "teacher": "education", "profesor": "education", "docente": "education",
     "nurse": "health", "enfermer": "health", "enfermera": "health",
     "chef": "gastronomy", "cocinero": "gastronomy", "cocinera": "gastronomy",
-    "manager": "management", "gerente": "management",
+    "manager": "management", "gerente": "management", "lider": "management",
+    "leader": "management", "jefe": "management", "director": "management",
+    "coordinador": "management", "coordinadora": "management",
+    "soporte": "support", "support": "support",
 }
 
 #: The levels of seniority, and the words that name them.
@@ -304,10 +314,11 @@ def _requirements(
     """Return the requirements a posting asks for, in order, no repeats.
 
     The requirements are the technologies and the concrete skills of the
-    title, of the criteria and of the description. The description only
-    counts when the provider already carried it in the listing: the
-    detail of a posting is the scarce resource of a provider, and it is
-    never fetched for the whole list.
+    title, of the criteria and of the description. The description
+    counts when there is one: the one the provider carried in the
+    listing, or the one the service fetched from the detail of the
+    posting. The detail of a posting is the scarce resource of a
+    provider, so it is never fetched for the whole list.
     """
     requirements = list(_skills(title or ""))
     for value in (criteria or {}).values():
@@ -431,12 +442,97 @@ def _composite(values: Mapping[str, float | None]) -> tuple[int, tuple[PrescoreC
     return round(100 * weighted / denominator), components
 
 
+_QUERY_STOPWORDS = frozenset({
+    "de", "del", "la", "las", "el", "los", "un", "una", "y", "o", "en",
+    "con", "por", "para", "sin", "sobre", "the", "of", "and", "or", "in",
+    "on", "at", "to", "for", "with", "a", "an",
+})
+
+_FAMILY_SEARCH_LABEL: dict[str, str] = {
+    "dev": "desarrollador software",
+    "analyst": "analista",
+    "data": "data analyst",
+    "design": "diseñador ux ui",
+    "qa": "qa tester",
+    "devops": "devops cloud",
+    "sales": "comercial ventas",
+    "marketing": "marketing",
+    "hr": "reclutador",
+    "accounting": "contador",
+    "education": "docente",
+    "health": "enfermero",
+    "gastronomy": "chef",
+    "management": "gerente lider",
+    "support": "soporte tecnico",
+}
+
+
+def extract_search_keywords_from_cv(cv_text: str) -> str:
+    """Derive a concise job-search query from ``cv_text``.
+
+    Uses the primary role family found in the CV header/text plus up to
+    two top skills so job boards return broad, high-recall results.
+    """
+    text = (cv_text or "").strip()
+    if not text:
+        return ""
+
+    # Scan header lines first for the candidate's primary role.
+    header = "\n".join(line.strip() for line in text.splitlines()[:20] if line.strip())
+    header_markers = _role_markers(header)
+    all_markers = header_markers or _role_markers(text)
+
+    role_families = [value for kind, value in all_markers if kind == "role"]
+    skills = _skills(text)
+
+    parts: list[str] = []
+    if role_families:
+        # Pick the first recognized role family (preferring 'dev' if present).
+        chosen = "dev" if "dev" in role_families else role_families[0]
+        parts.append(_FAMILY_SEARCH_LABEL.get(chosen, chosen))
+
+    for skill in skills[:2]:
+        if skill not in " ".join(parts).lower():
+            parts.append(skill)
+
+    if parts:
+        return " ".join(parts)
+
+    meaningful = [
+        tok for tok in _tokens(header or text)
+        if len(tok) >= 3 and tok not in _QUERY_STOPWORDS
+    ]
+    return " ".join(meaningful[:3])
+
+
+def _query_overlap_ratio(title: str, query_keywords: str) -> float:
+    """Fraction of meaningful query tokens present in ``title`` (0.0..1.0)."""
+    q_tokens = [
+        tok for tok in _tokens(query_keywords)
+        if len(tok) >= 2 and tok not in _QUERY_STOPWORDS
+    ]
+    if not q_tokens:
+        return 0.0
+    t_tokens = set(_tokens(title))
+    t_families = {
+        _ROLE_FAMILIES[tok] for tok in t_tokens if tok in _ROLE_FAMILIES
+    }
+    hits = 0
+    for tok in q_tokens:
+        if tok in t_tokens:
+            hits += 1
+        elif tok in _ROLE_FAMILIES and _ROLE_FAMILIES[tok] in t_families:
+            hits += 1
+    return hits / len(q_tokens)
+
+
 def prescore_title(
     title: str,
     cv_text: str,
     *,
     criteria: Mapping[str, str] | None = None,
     description: str | None = None,
+    query_keywords: str | None = None,
 ) -> Prescore:
     """Score how well a posting fits a CV (0-100).
 
@@ -445,10 +541,17 @@ def prescore_title(
     the criteria component; without them that component is ``None`` and
     its weight is redistributed over the others.
 
-    ``description`` is the description the provider already carried in
-    the listing. It is read only when it is there: the detail of a
-    posting is the scarce resource of a provider and it is never
-    fetched for the whole list.
+    ``description`` is the description of the posting: the one the
+    provider carried in the listing, or the one the service fetched
+    from the detail of the posting. It is read only when it is there:
+    the detail of a posting is the scarce resource of a provider and it
+    is never fetched for the whole list.
+
+    ``query_keywords`` is optional: when provided and the posting has no
+    detectable requirements (typically because the board did not publish
+    a description in the listing), the title/role and query relevance
+    prevent valid matches from being crushed to 0%–20%, while keeping
+    verified requirement matches higher.
     """
     requirements = _requirements(title, criteria, description)
     cv_tokens = set(_tokens(cv_text or ""))
@@ -484,6 +587,23 @@ def prescore_title(
     )
 
     score, components = _composite(values)
+    if (
+        query_keywords
+        and values["requirements_match"] is None
+        and not (description or "").strip()
+        and cv_text.strip()
+    ):
+        # The board did not publish a description or tech stack in the
+        # title. Combine title_match, criteria_match, and query overlap
+        # into a fair title-only estimate (capped at 70 so verified
+        # description matches still rank higher).
+        title_signal = values["title_match"] if values["title_match"] is not None else 0.0
+        query_signal = _query_overlap_ratio(title or "", query_keywords)
+        criteria_signal = values["criteria_match"] if values["criteria_match"] is not None else title_signal
+        combined = 0.50 * title_signal + 0.35 * query_signal + 0.15 * criteria_signal
+        if combined > 0.0:
+            score = max(score, min(70, round(70 * combined)))
+
     return Prescore(
         score=score,
         matched_keywords=matched,
@@ -499,5 +619,6 @@ __all__ = [
     "WEIGHT_TITLE_MATCH",
     "Prescore",
     "PrescoreComponent",
+    "extract_search_keywords_from_cv",
     "prescore_title",
 ]

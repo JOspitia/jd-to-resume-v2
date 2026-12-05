@@ -88,7 +88,7 @@ DEFAULT_BUDGET_SECONDS = 20.0
 DEFAULT_RETRY_DELAYS: tuple[float, ...] = (2.0,)
 
 #: Hard cap on the postings one search returns.
-DEFAULT_MAX_RESULTS = 30
+DEFAULT_MAX_RESULTS = 60
 
 # -- The search page --------------------------------------------------------
 
@@ -273,6 +273,16 @@ class ComputrabajoJobProvider:
     #: How many searches this provider may be asked for per hour.
     #: ``None`` means "no limit": the board throttles itself.
     max_searches_per_hour: int | None = None
+
+    #: How many details of its postings this provider tolerates per
+    #: search.
+    #:
+    #: Twelve: the listing of the board is fast (twenty postings in
+    #: 0.71 s) and it does not throttle, so the detail of the postings
+    #: that look closest to the CV is worth a request. The listing
+    #: publishes no description, so the detail is the only place where
+    #: the requirements of an offer can be read.
+    detail_fetch_budget: int = 12
 
     def __init__(
         self,

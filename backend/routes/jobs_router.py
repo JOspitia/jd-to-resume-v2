@@ -59,7 +59,7 @@ from domain.job_match import (
 )
 from domain.job_modality import detect_modality
 from domain.job_posting import JobPosting, JobSearchError, JobSearchThrottled
-from domain.job_prescore import Prescore
+from domain.job_prescore import Prescore, extract_search_keywords_from_cv
 from domain.job_saved_search import (
     JobAlertsDisabled,
     NewPosting,
@@ -101,7 +101,11 @@ from schemas.job_models import (
 _READ_ONLY_LIMIT = "60/minute"
 
 
-def _to_out(posting: JobPosting, prescore: Prescore | None = None) -> JobPostingOut:
+def _to_out(
+    posting: JobPosting,
+    prescore: Prescore | None = None,
+    scored_with_description: bool = False,
+) -> JobPostingOut:
     return JobPostingOut(
         id=posting.id,
         title=posting.title,
@@ -121,6 +125,7 @@ def _to_out(posting: JobPosting, prescore: Prescore | None = None) -> JobPosting
         description=posting.description,
         criteria=dict(posting.criteria),
         applicants_text=posting.applicants_text,
+        scored_with_description=scored_with_description,
         prescore=(
             JobPrescoreOut(
                 score=prescore.score,
@@ -137,7 +142,9 @@ def _to_response(result: JobSearchResult) -> JobSearchResponse:
     postings = []
     for index, posting in enumerate(result.postings):
         prescore = result.prescores[index] if index < len(result.prescores) else None
-        postings.append(_to_out(posting, prescore))
+        postings.append(
+            _to_out(posting, prescore, posting.id in result.scored_with_description)
+        )
     return JobSearchResponse(
         postings=postings,
         meta=JobSearchMeta(
@@ -261,6 +268,20 @@ def build_jobs_router(
                 detail="sort='match' requires a cv_id: there is no CV to match against.",
             )
 
+        keywords = (payload.keywords or "").strip()
+        if not keywords:
+            if cv_text is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Escribí un cargo o subí tu CV para buscar.",
+                )
+            keywords = extract_search_keywords_from_cv(cv_text)
+            if not keywords:
+                raise HTTPException(
+                    status_code=422,
+                    detail="No pudimos extraer un cargo del CV; escribí un cargo o rol manualmente.",
+                )
+
         # Only what the request actually asked for is forwarded: the
         # service defaults are the router defaults, so an unchanged
         # request keeps the very same call it made before.
@@ -277,12 +298,14 @@ def build_jobs_router(
             search_kwargs["sort"] = payload.sort
         if payload.per_provider_limit is not None:
             search_kwargs["per_provider_limit"] = payload.per_provider_limit
+        if payload.page_size is not None:
+            search_kwargs["page_size"] = payload.page_size
 
         try:
             # The providers do blocking HTTP; keep the event loop free.
             result = await asyncio.to_thread(
                 service.search,
-                payload.keywords,
+                keywords,
                 **search_kwargs,
             )
         except (JobSearchThrottled, JobSearchError) as exc:

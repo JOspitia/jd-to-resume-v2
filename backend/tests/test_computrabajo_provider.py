@@ -584,3 +584,15 @@ def test_the_default_chain_is_linkedin_first_and_computrabajo_as_the_fallback(
         "buscotrabajo",
     ]
     assert len(providers) == 5
+
+
+# ---------------------------------------------------------------------------
+# The budget of details.
+# ---------------------------------------------------------------------------
+
+
+def test_the_provider_declares_its_detail_budget() -> None:
+    """The listing of the board is fast (twenty postings in 0.71 s) and
+    it does not throttle: the detail of the postings that look closest
+    to the CV is worth a request."""
+    assert ComputrabajoJobProvider.detail_fetch_budget == 12

@@ -50,15 +50,45 @@ Every provider also declares two things of its own:
   requests count against the budget; a provider served from the cache
   spends nothing.
 
+The detail of a posting
+-----------------------
+The listing of a board rarely publishes the description of a posting,
+and the description is where the requirements of an offer live: a
+posting whose requirements could not be read is scored from its title
+alone, and it looks like a bad match when it is a perfect one.
+
+The detail of a posting is also the scarcest resource of a provider:
+LinkedIn answers 429 on the *third* detail call after a thirty-posting
+search, while Computrabajo does not throttle at all. So the detail is
+never fetched for a whole list. Each provider declares how many of its
+details it tolerates per search (``detail_fetch_budget``) and the
+service never asks for more:
+
+* a provider whose budget is zero is never asked for a detail;
+* the budget of a provider goes to the postings that look closest to
+  the CV: the *cheap* score (the title and the criteria, without the
+  description) decides which postings are worth a request, and the
+  posting whose cheap score is zero is the last candidate;
+* a provider that is over its hourly budget is not asked for details
+  either;
+* a detail that fails (throttled, broken) does not lose the search:
+  the posting keeps its title-only score and the failure is reported;
+* the detail is read from the cache of the service, so opening a
+  posting afterwards costs nothing.
+
+The result says which postings were scored with a description
+(``scored_with_description``): a score that was measured from the
+title alone must say so.
+
 Pre-score and ordering
 -----------------------
 The pre-score (:func:`domain.job_prescore.prescore_title`) is computed
 *after* the cache lookup, from the CV text the caller passes in. The
 cache key stays the query alone, so ranking a list by match never costs
-another provider request. The pre-score reads the description only when
-the provider already carried it in the listing: the detail of a posting
-is the scarce resource of a provider and it is never fetched for the
-whole list.
+another provider request. The pre-score reads the description of a
+posting when there is one: the one the provider already carried in the
+listing, or the one the search fetched from the detail of the posting
+(bounded by the budget of the provider, see above).
 
 How many postings per source
 -----------------------------
@@ -86,6 +116,10 @@ from domain.job_modality import detect_modality
 from domain.job_posting import JobPosting, JobQuery, JobSearchError, JobSearchThrottled
 from domain.job_prescore import Prescore, prescore_title
 from ports.job_search import JobSearchProvider
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from application.services.job_cache_store import JobCacheStore
 
 LANGUAGE_ANY = "any"
 MODALITY_ANY = "any"
@@ -129,6 +163,13 @@ class JobSearchResult:
     each of them contributed to the list, and ``failures`` names the
     sources that did not answer and why. Both are additive: ``source``
     still names the first source that answered.
+
+    ``scored_with_description`` names the postings whose pre-score was
+    computed **with a description**: the one their listing already
+    carried, or the one the search fetched from the detail of the
+    posting. A posting that is not in it was scored from its title and
+    its criteria alone, and the card must say so: the estimate may
+    understate the match.
     """
 
     postings: list[JobPosting]
@@ -138,6 +179,7 @@ class JobSearchResult:
     prescores: tuple[Prescore | None, ...] = ()
     sources: tuple[tuple[str, int], ...] = ()
     failures: tuple[tuple[str, str], ...] = ()
+    scored_with_description: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -242,12 +284,14 @@ class JobSearchService:
         per_provider_limit: int | None = None,
         clock: Callable[[], float] = time.monotonic,
         now: Callable[[], datetime] = datetime.now,
+        cache_store: JobCacheStore | None = None,
     ) -> None:
         self._providers = list(providers)
         self._cache_ttl_seconds = cache_ttl_seconds
         self._per_provider_limit = _resolve_per_provider_limit(per_provider_limit)
         self._clock = clock
         self._now = now
+        self._cache_store = cache_store
         # (provider, keywords, location, freshness, offset) -> (stored_at, postings)
         self._page_cache: dict[_PageKey, tuple[float, list[JobPosting]]] = {}
         # query -> what the query accumulated
@@ -271,6 +315,7 @@ class JobSearchService:
         cv_text: str | None = None,
         sort: str = SORT_RECENT,
         per_provider_limit: int | None = None,
+        page_size: int | None = None,
     ) -> JobSearchResult:
         """Search postings and order them.
 
@@ -324,12 +369,38 @@ class JobSearchService:
 
         if start == 0:
             # A fresh search: the accumulation starts over and every
-            # provider is asked for its first page.
+            # provider is asked for its first page (served from cache
+            # when still fresh).
             pairs: list[tuple[str, JobPosting]] = []
             next_offsets: dict[str, int] = {}
             fallback_offset = 0
         elif entry_is_fresh and entry is not None:
-            # "Cargar más": every provider continues where it stopped.
+            # "Cargar más": if the cached merged pool already covers the
+            # requested window, serve it directly without calling any
+            # external provider.
+            if page_size is not None and page_size > 0:
+                already_filtered = self._apply_filters(
+                    entry.pairs,
+                    language=language,
+                    modality=modality,
+                    freshness_seconds=freshness_seconds,
+                )
+                if len(already_filtered) >= start + page_size or len(already_filtered) > start:
+                    return self._result(
+                        entry.pairs,
+                        entry.sources,
+                        entry.source,
+                        [],
+                        language,
+                        modality,
+                        freshness_seconds,
+                        cv_text,
+                        sort,
+                        cached=True,
+                        stale=False,
+                        query_keywords=query.keywords,
+                        visible_limit=start + page_size,
+                    )
             pairs = list(entry.pairs)
             next_offsets = dict(entry.next_offsets)
             fallback_offset = 0
@@ -345,6 +416,7 @@ class JobSearchService:
         last_error: JobSearchError | None = None
         fetched = False
         limit = self._limit_for(per_provider_limit)
+        wall_now = self._now().timestamp()
 
         for provider in self._providers:
             name = provider.provider_name
@@ -364,6 +436,12 @@ class JobSearchService:
                 # limit is applied now, not when it was cached: asking
                 # for more postings is served from the same page.
                 postings = list(cached[1])[:limit]
+            elif (
+                self._cache_store is not None
+                and (disk_cached := self._cache_store.get_page(page_key, ttl, now=wall_now)) is not None
+            ):
+                self._page_cache[page_key] = (timestamp, disk_cached)
+                postings = list(disk_cached)[:limit]
             else:
                 budget = getattr(provider, "max_searches_per_hour", None)
                 if budget is not None and self._budget_used(name, timestamp) >= budget:
@@ -382,6 +460,8 @@ class JobSearchService:
                 # The whole page is cached: the limit is a cap of what
                 # the list shows, not a cap of what was paid for.
                 self._page_cache[page_key] = (timestamp, raw)
+                if self._cache_store is not None:
+                    self._cache_store.put_page(page_key, raw, now=wall_now)
                 fetched = True
 
             pages.append((name, postings))
@@ -404,6 +484,9 @@ class JobSearchService:
                     sort,
                     cached=True,
                     stale=not entry_is_fresh,
+                    # Nobody answered the search: no provider is asked
+                    # for a detail either.
+                    enrich=False,
                 )
             if last_error is not None:
                 raise last_error
@@ -435,6 +518,9 @@ class JobSearchService:
             source=source,
         )
 
+        visible_limit = (
+            (start + page_size) if (page_size is not None and page_size > 0) else None
+        )
         return self._result(
             pairs,
             sources,
@@ -447,6 +533,8 @@ class JobSearchService:
             sort,
             cached=not fetched,
             stale=False,
+            query_keywords=query.keywords,
+            visible_limit=visible_limit,
         )
 
     def get_detail(self, job_id: str) -> JobPosting | None:
@@ -459,8 +547,16 @@ class JobSearchService:
         """
         entry = self._detail_cache.get(job_id)
         timestamp = self._clock()
+        wall_now = self._now().timestamp()
         if entry is not None and (timestamp - entry[0]) < self._cache_ttl_seconds:
             return entry[1]
+        if self._cache_store is not None:
+            disk_entry = self._cache_store.get_detail(
+                job_id, self._cache_ttl_seconds, now=wall_now, allow_stale=False
+            )
+            if disk_entry is not None:
+                self._detail_cache[job_id] = (timestamp, disk_entry[1])
+                return disk_entry[1]
 
         last_error: JobSearchError | None = None
         for provider in self._providers:
@@ -471,10 +567,18 @@ class JobSearchService:
                 continue
             if detail is not None:
                 self._detail_cache[job_id] = (timestamp, detail)
+                if self._cache_store is not None:
+                    self._cache_store.put_detail(job_id, detail, now=wall_now)
                 return detail
 
         if entry is not None:
             return entry[1]
+        if self._cache_store is not None:
+            stale_disk = self._cache_store.get_detail(
+                job_id, self._cache_ttl_seconds, now=wall_now, allow_stale=True
+            )
+            if stale_disk is not None:
+                return stale_disk[1]
         if last_error is not None:
             raise last_error
         return None
@@ -552,17 +656,22 @@ class JobSearchService:
         *,
         cached: bool,
         stale: bool,
+        enrich: bool = True,
+        query_keywords: str | None = None,
+        visible_limit: int | None = None,
     ) -> JobSearchResult:
-        postings = [posting for _, posting in pairs]
         kept = self._apply_filters(
-            postings,
+            pairs,
             language=language,
             modality=modality,
             freshness_seconds=freshness_seconds,
         )
         if not cv_text:
+            postings = [posting for _, posting in kept]
+            if visible_limit is not None:
+                postings = postings[:visible_limit]
             return JobSearchResult(
-                postings=kept,
+                postings=postings,
                 source=source,
                 cached=cached,
                 stale=stale,
@@ -571,46 +680,83 @@ class JobSearchService:
                 failures=tuple(failures),
             )
 
+        if enrich:
+            # The postings that are about to be scored are enriched
+            # first: the budget of each provider goes to the ones that
+            # look closest to the CV.
+            kept = self._enrich_with_details(kept, cv_text, failures)
+
+        postings = [posting for _, posting in kept]
+
         # The pre-score is computed here, after the cache lookup, so a
         # ranked list costs no extra provider request. The criteria the
         # board published feed the criteria component of the composite,
-        # and the description feeds the requirements — but only when the
-        # provider already carried it in the listing.
+        # and the description feeds the requirements — the one the
+        # listing carried or the one the detail of the posting brought.
         prescores = tuple(
             prescore_title(
                 posting.title,
                 cv_text,
                 criteria=posting.criteria,
                 description=posting.description,
+                query_keywords=query_keywords,
             )
-            for posting in kept
+            for posting in postings
+        )
+        # The postings whose score was measured with a description: the
+        # card says so, because a score that was measured from the
+        # title alone may understate the match.
+        scored_with_description = frozenset(
+            posting.id for posting in postings if (posting.description or "").strip()
         )
         if sort == SORT_MATCH:
             order = sorted(
-                range(len(kept)),
-                key=lambda index: (-prescores[index].score, _recency_key(kept[index])),
+                range(len(postings)),
+                key=lambda index: (-prescores[index].score, _recency_key(postings[index])),
             )
-            kept = [kept[index] for index in order]
+            postings = [postings[index] for index in order]
+            prescores = tuple(prescores[index] for index in order)
+        else:
+            # SORT_RECENT: dated postings newest-first; postings without a
+            # publication date follow ordered by highest match score.
+            order = sorted(
+                range(len(postings)),
+                key=lambda index: (
+                    postings[index].posted_at is None,
+                    -(postings[index].posted_at.timestamp()) if postings[index].posted_at is not None else 0.0,
+                    -prescores[index].score,
+                ),
+            )
+            postings = [postings[index] for index in order]
             prescores = tuple(prescores[index] for index in order)
 
+        if visible_limit is not None:
+            postings = postings[:visible_limit]
+            prescores = prescores[:visible_limit]
+            visible_ids = {posting.id for posting in postings}
+            scored_with_description = frozenset(
+                jid for jid in scored_with_description if jid in visible_ids
+            )
+
         return JobSearchResult(
-            postings=kept,
+            postings=postings,
             source=source,
             cached=cached,
             stale=stale,
             prescores=prescores,
             sources=sources,
             failures=tuple(failures),
+            scored_with_description=scored_with_description,
         )
 
     def _apply_filters(
         self,
-        postings: list[JobPosting],
+        pairs: Sequence[tuple[str, JobPosting]],
         *,
         language: str,
         modality: str,
         freshness_seconds: int | None,
-    ) -> list[JobPosting]:
+    ) -> list[tuple[str, JobPosting]]:
         # The window is already a board bucket (see ``search``), so the
         # cutoff is the granularity the board itself publishes: a
         # posting of today survives the "last week" filter, and a
@@ -621,8 +767,8 @@ class JobSearchService:
             else None
         )
 
-        kept: list[JobPosting] = []
-        for posting in postings:
+        kept: list[tuple[str, JobPosting]] = []
+        for name, posting in pairs:
             # An unknown date is not an old date: the provider already
             # applied its own freshness filter, so hiding it would drop
             # results the user asked for.
@@ -640,11 +786,116 @@ class JobSearchService:
                 )
                 if detected != modality:
                     continue
-            kept.append(posting)
+            kept.append((name, posting))
 
         # The order of the merge is kept between postings of the same
         # date: the round-robin of the sources decides who is first.
-        return sorted(kept, key=_recency_key)
+        return sorted(kept, key=lambda item: _recency_key(item[1]))
+
+    # -- The detail of a posting -------------------------------------------
+
+    def _detail_budget(self, provider: JobSearchProvider) -> int:
+        """Return how many details the provider tolerates per search.
+
+        A provider that declares no budget gets none: the detail of a
+        posting is the scarce resource of a provider and it is never
+        spent on a guess.
+        """
+        budget = getattr(provider, "detail_fetch_budget", 0)
+        try:
+            return max(0, int(budget))
+        except (TypeError, ValueError):
+            return 0
+
+    def _detail_for(self, provider: JobSearchProvider, job_id: str) -> JobPosting | None:
+        """Return the detail of a posting from one provider, cached.
+
+        The cache is the one of the service: the detail that was paid
+        for during the search is served when the posting is opened
+        later, so it costs nothing.
+        """
+        timestamp = self._clock()
+        wall_now = self._now().timestamp()
+        entry = self._detail_cache.get(job_id)
+        if entry is not None and (timestamp - entry[0]) < self._cache_ttl_seconds:
+            return entry[1]
+        if self._cache_store is not None:
+            disk_entry = self._cache_store.get_detail(
+                job_id, self._cache_ttl_seconds, now=wall_now, allow_stale=False
+            )
+            if disk_entry is not None:
+                self._detail_cache[job_id] = (timestamp, disk_entry[1])
+                return disk_entry[1]
+        detail = provider.get_detail(job_id)
+        if detail is not None:
+            self._detail_cache[job_id] = (timestamp, detail)
+            if self._cache_store is not None:
+                self._cache_store.put_detail(job_id, detail, now=wall_now)
+        return detail
+
+    def _enrich_with_details(
+        self,
+        kept: list[tuple[str, JobPosting]],
+        cv_text: str,
+        failures: list[tuple[str, str]],
+    ) -> list[tuple[str, JobPosting]]:
+        """Bring the description of the postings that look closest to the CV.
+
+        The detail of a posting is the scarce resource of a provider, so
+        the budget of each provider (``detail_fetch_budget``) is never
+        exceeded, and the postings that are worth a request are the ones
+        whose *cheap* score — the title and the criteria, without the
+        description — is the best. The posting whose cheap score is zero
+        is the last candidate.
+
+        A detail that fails does not lose the search: the posting keeps
+        its title-only score and the failure is reported, naming the
+        provider.
+        """
+        providers = {provider.provider_name: provider for provider in self._providers}
+        # (position in the list, cheap score, posting) of every posting
+        # of a provider that can afford a detail.
+        candidates: dict[str, list[tuple[int, int, JobPosting]]] = {}
+        for index, (name, posting) in enumerate(kept):
+            provider = providers.get(name)
+            if provider is None or self._detail_budget(provider) <= 0:
+                continue
+            cheap = prescore_title(
+                posting.title,
+                cv_text,
+                criteria=posting.criteria,
+            ).score
+            candidates.setdefault(name, []).append((index, cheap, posting))
+
+        if not candidates:
+            return kept
+
+        enriched = list(kept)
+        timestamp = self._clock()
+        for name, items in candidates.items():
+            provider = providers[name]
+            budget = self._detail_budget(provider)
+            limit = getattr(provider, "max_searches_per_hour", None)
+            if limit is not None and self._budget_used(name, timestamp) >= limit:
+                # The provider is over its hourly budget: it is not
+                # asked for a detail either, so nothing is spent.
+                continue
+            # The best cheap score first; the newest of the same score
+            # first; the posting whose cheap score is zero is the last
+            # candidate.
+            items.sort(key=lambda item: (-item[1], _recency_key(item[2]), item[0]))
+            for index, _cheap, posting in items[:budget]:
+                try:
+                    detail = self._detail_for(provider, posting.id)
+                except (JobSearchThrottled, JobSearchError) as exc:
+                    failures.append((name, str(exc)))
+                    continue
+                if detail is None or not (detail.description or "").strip():
+                    # The detail brought nothing to score: the posting
+                    # keeps its title-only score.
+                    continue
+                enriched[index] = (name, replace(posting, description=detail.description))
+        return enriched
 
 
 def _recency_key(posting: JobPosting) -> tuple[bool, float]:

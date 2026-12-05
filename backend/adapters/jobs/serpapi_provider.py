@@ -352,6 +352,14 @@ class SerpApiJobProvider:
     #: loop must not eat it in an afternoon.
     max_searches_per_hour: int | None = 20
 
+    #: How many details of its postings this provider tolerates per
+    #: search.
+    #:
+    #: Zero: the listing already carries the description of every
+    #: posting, so a detail would buy nothing — and every request of
+    #: this provider spends a credit of the month.
+    detail_fetch_budget: int = 0
+
     def __init__(
         self,
         api_key: str | None = None,
