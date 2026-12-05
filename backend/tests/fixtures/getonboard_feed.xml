@@ -1,0 +1,261 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Trimmed capture of the real feed of Get on Board:
+
+      https://www.getonbrd.com/jobs/feed.xml
+
+  Six of the nine hundred and sixty-nine <job> elements the feed
+  published, kept verbatim (three of them in Colombia, one of them in
+  Chile and two of them open to the whole of Latin America). The feed is
+  not RSS: the root element is <source> and the jobs are <job>.
+-->
+<source version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <publisher>Get on Board</publisher>
+  <publisherurl>https://www.getonbrd.com/</publisherurl>
+  <job>
+    <title>
+      <![CDATA[Desarrollador Semi Senior Vue y C# (.NET)]]>
+    </title>
+    <date>
+      <![CDATA[2026-11-30 15:51:10 UTC]]>
+    </date>
+    <referencenumber>
+      <![CDATA[desarrollador-semi-senior-vue-y-c-net-alluxi-remote-d2a3]]>
+    </referencenumber>
+    <url>
+      <![CDATA[https://www.getonbrd.com/jobs/programming/desarrollador-semi-senior-vue-y-c-net-alluxi-remote-d2a3]]>
+    </url>
+    <company>
+      <![CDATA[Alluxi]]>
+    </company>
+    <company_url>https://www.getonbrd.com/companies/alluxi</company_url>
+    <country>
+      <![CDATA[Remote]]>
+    </country>
+    <description>
+      <![CDATA[<ul><li>4+ años de experiencia como desarrollador full-stack.</li><li>Experiencia real en producción con Vue 3 (Composition API, Pinia, TypeScript).</li><li>Experiencia real en backend con C# y .NET (.NET 6+; .NET Framework es un plus).</li><li>SQL Server: consultas, stored procedures y Entity Framework.</li><li>Git con flujo de pull requests y code review.</li><li><strong>Inglés conversacional B2 o superior (indispensable)</strong>: participarás en reuniones diarias y demos en inglés. La entrevista final es en inglés.</li><li>Disponibilidad para una sesión técnica en vivo de pair programming.</li><li>Proactividad, buena comunicación y sentido de ownership.</li></ul>]]>
+    </description>
+    <salary>
+      <![CDATA[1500 - 2500 USD/month]]>
+    </salary>
+    <jobtype>
+      <![CDATA[Full time]]>
+    </jobtype>
+    <category>
+      <![CDATA[Programming]]>
+    </category>
+    <experience>
+      <![CDATA[Semi Senior]]>
+    </experience>
+    <id>desarrollador-semi-senior-vue-y-c-net-alluxi-remote-d2a3</id>
+    <company_logo_url>https://getonbrd-prod.s3.amazonaws.com/uploads/users/logo/9562/Untitled_design__7_.png</company_logo_url>
+    <expire>14/01/2027</expire>
+    <content>&lt;p&gt;getonbrd.com — En Alluxi creamos productos digitales atractivos, performantes y seguros. Buscamos Desarrolladores Full-Stack Semi Senior para sumarse a uno de nuestros equipos de producto, construyendo y evolucionando una plataforma web de largo plazo....&lt;/p&gt; &lt;h1&gt;Ve el empleo completo y postula en Get on Board: &lt;a href='https://www.getonbrd.com/jobs/programming/desarrollador-semi-senior-vue-y-c-net-alluxi-remote-d2a3'&gt;https://www.getonbrd.com/jobs/programming/desarrollador-semi-senior-vue-y-c-net-alluxi-remote-d2a3&lt;/a&gt;&lt;/h1&gt;</content>
+    <working_hours>Full time</working_hours>
+  </job>
+  <job>
+    <title>
+      <![CDATA[Sales Manager [Contractor]]]>
+    </title>
+    <date>
+      <![CDATA[2026-12-04 16:38:02 UTC]]>
+    </date>
+    <referencenumber>
+      <![CDATA[sales-executive-rankmi-remote]]>
+    </referencenumber>
+    <url>
+      <![CDATA[https://www.getonbrd.com/jobs/sales/sales-executive-rankmi-remote]]>
+    </url>
+    <company>
+      <![CDATA[Rankmi]]>
+    </company>
+    <company_url>https://www.getonbrd.com/companies/rankmi</company_url>
+    <city>
+      <![CDATA[Bogotá]]>
+    </city>
+    <region>Colombia</region>
+    <country>
+      <![CDATA[Colombia]]>
+    </country>
+    <description>
+      <![CDATA[<ul><li><strong>Formación:</strong> Título en Administración, Marketing, Negocios, Comercio o carreras afines.</li><li><strong>Visión Estratégica y Liderazgo:</strong> Capacidad comprobada para diseñar planes comerciales <em>ad-hoc</em>, tomar decisiones con autonomía en estructuras ágiles y liderar frentes transversales (como Marketing ) con alto potencial de crecimiento.</li><li><strong>Experiencia Comercial B2B:</strong> Al menos <strong>5 años</strong> de trayectoria cerrando negocios en venta consultiva de servicios SaaS/Tech B2B.</li></ul>]]>
+    </description>
+    <jobtype>
+      <![CDATA[Full time]]>
+    </jobtype>
+    <category>
+      <![CDATA[Sales]]>
+    </category>
+    <experience>
+      <![CDATA[Senior]]>
+    </experience>
+    <id>sales-executive-rankmi-remote</id>
+    <company_logo_url>https://getonbrd-prod.s3.amazonaws.com/uploads/users/logo/1339/rankmi-color-original-icon.png</company_logo_url>
+    <expire>18/01/2027</expire>
+    <content>&lt;p&gt;getonbrd.com — En Rankmi estamos revolucionando la gestión de personas en Latinoamérica con tecnología AI-First. Hoy ya contamos con una base inicial de clientes y soporte puntual de operaciones en Colombia, pero necesitamos ...&lt;/p&gt; &lt;h1&gt;Ve el empleo completo y postula en Get on Board: &lt;a href='https://www.getonbrd.com/jobs/sales/sales-executive-rankmi-remote'&gt;https://www.getonbrd.com/jobs/sales/sales-executive-rankmi-remote&lt;/a&gt;&lt;/h1&gt;</content>
+    <working_hours>Full time</working_hours>
+  </job>
+  <job>
+    <title>
+      <![CDATA[SRE Engineer (Site Reliability Engineer)]]>
+    </title>
+    <date>
+      <![CDATA[2026-12-03 16:43:50 UTC]]>
+    </date>
+    <referencenumber>
+      <![CDATA[sre-engineer-site-reliability-engineer-factor-it-bogota]]>
+    </referencenumber>
+    <url>
+      <![CDATA[https://www.getonbrd.com/jobs/sysadmin-devops-qa/sre-engineer-site-reliability-engineer-factor-it-bogota]]>
+    </url>
+    <company>
+      <![CDATA[Factor IT]]>
+    </company>
+    <company_url>https://www.getonbrd.com/companies/factor-it-y-compania-sac</company_url>
+    <city>
+      <![CDATA[Bogotá]]>
+    </city>
+    <region>Colombia</region>
+    <country>
+      <![CDATA[Colombia]]>
+    </country>
+    <description>
+      <![CDATA[<ul><li>Profesional en Ingeniería de Sistemas, Ingeniería Informática, Ingeniería de Software o carreras afines.</li><li>Mínimo <strong>3 años de experiencia en roles SRE o equivalentes</strong>, relacionados con operación de plataformas, confiabilidad, monitoreo y automatización.</li><li>Experiencia en administración y operación de sistemas Linux, especialmente Red Hat Enterprise Linux (RHEL).</li><li>Conocimientos en Docker y Kubernetes u OpenShift.</li><li>Experiencia con herramientas de observabilidad, monitoreo y análisis de logs, como OpenTelemetry, Dynatrace, Splunk, ELK, SysDig o Site24x7.</li><li>Conocimientos en automatización e infraestructura como código con Ansible y Terraform.</li><li>Manejo de Git y Jenkins para control de versiones y automatización de procesos de integración y despliegue.</li><li>Experiencia en análisis de causa raíz, gestión de incidentes y elaboración de post-mortems.</li><li>Inglés nivel B2, con capacidad para comunicarse, leer documentación técnica y redactar en el idioma.</li></ul><h3>Competencias clave</h3><ul><li>Orientación a la confiabilidad operacional y la mejora continua.</li><li>Capacidad analítica para identificar problemas y proponer soluciones.</li><li>Planeación, organización y atención al detalle.</li><li>Proactividad y orientación al logro.</li><li>Trabajo en equipo y comunicación efectiva.</li><li>Adaptabilidad al cambio y aprendizaje continuo.</li><li>Creatividad e innovación en la automatización de procesos.</li><li>Disciplina, compromiso y actitud de servicio.</li></ul><h3>¿Qué buscamos?</h3><p>Una persona con pensamiento analítico, enfoque en la estabilidad de los servicios y capacidad para anticipar y resolver incidentes. Alguien que disfrute automatizar tareas, mejorar la observabilidad de las plataformas y trabajar colaborativamente para garantizar operaciones tecnológicas confiables y eficientes.</p>]]>
+    </description>
+    <jobtype>
+      <![CDATA[Full time]]>
+    </jobtype>
+    <category>
+      <![CDATA[SysAdmin / DevOps / QA]]>
+    </category>
+    <experience>
+      <![CDATA[Semi Senior]]>
+    </experience>
+    <id>sre-engineer-site-reliability-engineer-factor-it-bogota</id>
+    <company_logo_url>https://getonbrd-prod.s3.amazonaws.com/uploads/users/logo/15558/Isotipo_a_color_GRANDE.png</company_logo_url>
+    <expire>17/01/2027</expire>
+    <content>&lt;p&gt;getonbrd.com — Buscamos un SRE Engineer (Site Reliability Engineer) Semi Senior para fortalecer la confiabilidad, disponibilidad y estabilidad de plataformas tecnológicas, mediante la implementación de estrategias de observabilidad, monitoreo...&lt;/p&gt; &lt;h1&gt;Ve el empleo completo y postula en Get on Board: &lt;a href='https://www.getonbrd.com/jobs/sysadmin-devops-qa/sre-engineer-site-reliability-engineer-factor-it-bogota'&gt;https://www.getonbrd.com/jobs/sysadmin-devops-qa/sre-engineer-site-reliability-engineer-factor-it-bogota&lt;/a&gt;&lt;/h1&gt;</content>
+    <working_hours>Full time</working_hours>
+  </job>
+  <job>
+    <title>
+      <![CDATA[Oracle Ebs R12 Functional/Technical Consultant]]>
+    </title>
+    <date>
+      <![CDATA[2026-12-04 20:14:50 UTC]]>
+    </date>
+    <referencenumber>
+      <![CDATA[oracle-ebs-r12-functional-technical-consultant-smact-works-remote]]>
+    </referencenumber>
+    <url>
+      <![CDATA[https://www.getonbrd.com/jobs/sysadmin-devops-qa/oracle-ebs-r12-functional-technical-consultant-smact-works-remote]]>
+    </url>
+    <company>
+      <![CDATA[SMACT Works]]>
+    </company>
+    <company_url>https://www.getonbrd.com/companies/smact-works</company_url>
+    <country>
+      <![CDATA[Colombia]]>
+    </country>
+    <description>
+      <![CDATA[<ul><li>Typically 7+ years of hands-on Oracle EBS experience, mostly on R12</li><li>Functional depth plus working SQL/PL/SQL, and experience with interfaces, APIs, concurrent programs and BI Publisher</li><li>Fluent written and spoken English</li><li>Availability during U.S. Central Time business hours </li><li>Experience in a global or project-driven organization</li></ul><p>The strongest candidates combine business process credibility with enough technical depth to investigate issues directly.</p>]]>
+    </description>
+    <salary>
+      <![CDATA[4000 - 5000 USD/month]]>
+    </salary>
+    <jobtype>
+      <![CDATA[Full time]]>
+    </jobtype>
+    <category>
+      <![CDATA[SysAdmin / DevOps / QA]]>
+    </category>
+    <experience>
+      <![CDATA[Senior]]>
+    </experience>
+    <id>oracle-ebs-r12-functional-technical-consultant-smact-works-remote</id>
+    <company_logo_url>https://getonbrd-prod.s3.amazonaws.com/uploads/users/logo/21428/Centered_SMACT_Works_logo_on_white.png</company_logo_url>
+    <expire>18/01/2027</expire>
+    <content>&lt;p&gt;getonbrd.com — SMACT Works, an Oracle partner, is hiring experienced Oracle E-Business Suite (EBS) consultants to support a complex, global, project-centered EBS environment. We are looking for experienced team members who both speak and write fluently in Eng...&lt;/p&gt; &lt;h1&gt;Ve el empleo completo y postula en Get on Board: &lt;a href='https://www.getonbrd.com/jobs/sysadmin-devops-qa/oracle-ebs-r12-functional-technical-consultant-smact-works-remote'&gt;https://www.getonbrd.com/jobs/sysadmin-devops-qa/oracle-ebs-r12-functional-technical-consultant-smact-works-remote&lt;/a&gt;&lt;/h1&gt;</content>
+    <working_hours>Full time</working_hours>
+  </job>
+  <job>
+    <title>
+      <![CDATA[Senior Customer Success Manager – Enterprise AI]]>
+    </title>
+    <date>
+      <![CDATA[2026-12-04 18:47:02 UTC]]>
+    </date>
+    <referencenumber>
+      <![CDATA[customer-success-manager-senior-cuentas-enterprise-b2b-ai-omnix-ai-corp-santiago-2a9f]]>
+    </referencenumber>
+    <url>
+      <![CDATA[https://www.getonbrd.com/jobs/customer-support/customer-success-manager-senior-cuentas-enterprise-b2b-ai-omnix-ai-corp-santiago-2a9f]]>
+    </url>
+    <company>
+      <![CDATA[OMNIX AI Corp]]>
+    </company>
+    <company_url>https://www.getonbrd.com/companies/omnix</company_url>
+    <city>
+      <![CDATA[Santiago]]>
+    </city>
+    <region>Chile</region>
+    <country>
+      <![CDATA[Chile]]>
+    </country>
+    <description>
+      <![CDATA[<ul><li>Mínimo cinco años de experiencia en Customer Success, FDE, consultoría tecnológica o gestión de cuentas B2B enterprise.</li><li>Experiencia demostrable gestionando y expandiendo grandes cuentas.</li><li>Mentalidad hunter, capacidad de negociación y fuerte orientación comercial.</li><li>Capacidad técnica para comprender, diseñar y validar soluciones tecnológicas complejas.</li><li>Experiencia en implementaciones e integraciones con sistemas empresariales y APIs.</li><li>Capacidad para interactuar con ejecutivos C-level y equipos técnicos.</li><li>Habilidad para levantar procesos, estructurar problemas y construir casos de negocio.</li><li>Manejo de herramientas de inteligencia artificial.</li><li>Inglés avanzado y portugués profesional, oral y escrito.</li><li>Alta autonomía, proactividad, disciplina y accountability.</li><li>Disponibilidad para viajar y trabajar directamente con clientes internacionales.</li></ul>]]>
+    </description>
+    <jobtype>
+      <![CDATA[Full time]]>
+    </jobtype>
+    <category>
+      <![CDATA[Customer Support]]>
+    </category>
+    <experience>
+      <![CDATA[Expert]]>
+    </experience>
+    <id>customer-success-manager-senior-cuentas-enterprise-b2b-ai-omnix-ai-corp-santiago-2a9f</id>
+    <company_logo_url>https://getonbrd-prod.s3.amazonaws.com/uploads/users/logo/12232/logo_OMNIX__2_.jpg</company_logo_url>
+    <expire>18/01/2027</expire>
+    <content>&lt;p&gt;getonbrd.com — OMNIX desarrolla una plataforma PaaS de inteligencia artificial operacional, cognición, automatización y orquestación de operaciones complejas, integrándose con sistemas empresariales como ERP, WMS, TMS, CRM e IoT. Trabajamos con grandes empres...&lt;/p&gt; &lt;h1&gt;Ve el empleo completo y postula en Get on Board: &lt;a href='https://www.getonbrd.com/jobs/customer-support/customer-success-manager-senior-cuentas-enterprise-b2b-ai-omnix-ai-corp-santiago-2a9f'&gt;https://www.getonbrd.com/jobs/customer-support/customer-success-manager-senior-cuentas-enterprise-b2b-ai-omnix-ai-corp-santiago-2a9f&lt;/a&gt;&lt;/h1&gt;</content>
+    <working_hours>Full time</working_hours>
+  </job>
+  <job>
+    <title>
+      <![CDATA[Administrador/a de Adobe Commerce con AI Enablement]]>
+    </title>
+    <date>
+      <![CDATA[2026-11-30 20:07:18 UTC]]>
+    </date>
+    <referencenumber>
+      <![CDATA[administrador-a-de-adobe-commerce-con-enfoque-en-ai-enableme-improving-remote]]>
+    </referencenumber>
+    <url>
+      <![CDATA[https://www.getonbrd.com/jobs/machine-learning-ai/administrador-a-de-adobe-commerce-con-enfoque-en-ai-enableme-improving-remote]]>
+    </url>
+    <company>
+      <![CDATA[Improving]]>
+    </company>
+    <company_url>https://www.getonbrd.com/companies/improving</company_url>
+    <country>
+      <![CDATA[Chile, Colombia, Argentina , Peru]]>
+    </country>
+    <description>
+      <![CDATA[<ul><li>Excelente nivel de inglés y habilidades de comunicación.</li><li>Experiencia en administración y configuración de Adobe Commerce, con conocimiento general de la plataforma.</li><li>Capacidad para resolver incidencias y problemas de usuarios.</li><li>Actitud proactiva: proponer mejoras e interpretar lo que el negocio necesita, no solo ejecutar tareas solicitadas.</li><li>Trato cercano y buena disposición para conversar y trabajar en equipo.</li><li>Experiencia en Adobe Commerce / Magento 2 en entornos productivos empresariales (Adobe Commerce Cloud es un plus).</li><li>Experiencia con Page Builder, gestión de catálogo y pedidos, lógica promocional y configuración de tiendas en arquitecturas multi-store.</li><li>Conocimientos de ERP, CDN, HTTPS, DNS, caché y bases de datos.</li><li>Experiencia con el tema Hyvä para Magento.</li><li>Uso de Git, herramientas de línea de comandos y SQL básico.</li><li>Nociones de seguridad (control de accesos, conciencia de PCI).</li><li>Experiencia con Monday.com y Jira.</li><li>Experiencia en Amazon Marketplace, exposición a B2B y B2C en manufactura, o capacidades de configuración/desarrollo en Adobe.</li></ul>]]>
+    </description>
+    <jobtype>
+      <![CDATA[Full time]]>
+    </jobtype>
+    <category>
+      <![CDATA[Machine Learning & AI]]>
+    </category>
+    <experience>
+      <![CDATA[Senior]]>
+    </experience>
+    <id>administrador-a-de-adobe-commerce-con-enfoque-en-ai-enableme-improving-remote</id>
+    <company_logo_url>https://getonbrd-prod.s3.amazonaws.com/uploads/users/logo/4161/improving-splash-200px.png</company_logo_url>
+    <expire>14/01/2027</expire>
+    <content>&lt;p&gt;getonbrd.com — En Improving South America, brindamos servicios de TI para transformar la percepción del profesional de TI. Nos enfocamos en consultoría de TI, desarrollo de software y formación ágil. Actualmente buscamos un/a Adobe Commerce Admin Suppo...&lt;/p&gt; &lt;h1&gt;Ve el empleo completo y postula en Get on Board: &lt;a href='https://www.getonbrd.com/jobs/machine-learning-ai/administrador-a-de-adobe-commerce-con-enfoque-en-ai-enableme-improving-remote'&gt;https://www.getonbrd.com/jobs/machine-learning-ai/administrador-a-de-adobe-commerce-con-enfoque-en-ai-enableme-improving-remote&lt;/a&gt;&lt;/h1&gt;</content>
+    <working_hours>Full time</working_hours>
+  </job>
+</source>

@@ -12,7 +12,9 @@ import sys
 sys.path.insert(0, ".")
 
 from adapters.jobs.factory import build_job_search_providers
+from adapters.jobs.getonboard_provider import GetOnBoardJobProvider
 from adapters.jobs.linkedin_guest_provider import LinkedInGuestJobProvider
+from adapters.jobs.magneto_provider import MagnetoJobProvider
 from application.services.cv_text_store import CvTextStore
 from application.services.job_match_service import JobMatchService
 
@@ -23,11 +25,41 @@ def test_default_configuration_uses_the_linkedin_guest_provider(monkeypatch) -> 
 
     providers = build_job_search_providers()
 
-    # The default chain is LinkedIn first, with the Colombian board as the
-    # automatic fallback: LinkedIn is the source the user asked for, and
-    # the fallback is what keeps a search alive when it throttles.
-    assert [p.provider_name for p in providers] == ["linkedin_guest", "computrabajo"]
+    # The default chain is LinkedIn first, with the Colombian boards as
+    # the automatic fallbacks: LinkedIn is the source the user asked
+    # for, and the fallbacks are what keeps a search alive when it
+    # throttles.
+    assert [p.provider_name for p in providers] == [
+        "linkedin_guest",
+        "computrabajo",
+        "magneto",
+        "getonboard",
+    ]
     assert isinstance(providers[0], LinkedInGuestJobProvider)
+
+
+def test_the_default_chain_holds_every_colombian_board(monkeypatch) -> None:
+    monkeypatch.delenv("JOB_SEARCH_ENABLED", raising=False)
+    monkeypatch.delenv("JOB_SEARCH_PROVIDERS", raising=False)
+
+    providers = build_job_search_providers()
+
+    assert isinstance(providers[2], MagnetoJobProvider)
+    assert isinstance(providers[3], GetOnBoardJobProvider)
+
+
+def test_the_new_boards_can_be_chosen_on_their_own(monkeypatch) -> None:
+    monkeypatch.delenv("JOB_SEARCH_ENABLED", raising=False)
+    monkeypatch.setenv("JOB_SEARCH_PROVIDERS", "magneto,getonboard")
+
+    providers = build_job_search_providers()
+
+    assert [provider.provider_name for provider in providers] == [
+        "magneto",
+        "getonboard",
+    ]
+    assert isinstance(providers[0], MagnetoJobProvider)
+    assert isinstance(providers[1], GetOnBoardJobProvider)
 
 
 def test_feature_can_be_turned_off(monkeypatch) -> None:

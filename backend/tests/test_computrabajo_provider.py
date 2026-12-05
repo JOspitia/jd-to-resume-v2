@@ -566,8 +566,9 @@ def test_the_factory_builds_the_chain_in_any_order(monkeypatch) -> None:
 def test_the_default_chain_is_linkedin_first_and_computrabajo_as_the_fallback(
     monkeypatch,
 ) -> None:
-    """LinkedIn is the source the user asked for; the Colombian board is
-    the automatic fallback for when it throttles."""
+    """LinkedIn is the source the user asked for; the Colombian boards are
+    the automatic fallbacks for when it throttles, cheapest and most local
+    first."""
     from adapters.jobs.factory import build_job_search_providers
 
     monkeypatch.delenv("JOB_SEARCH_ENABLED", raising=False)
@@ -578,5 +579,7 @@ def test_the_default_chain_is_linkedin_first_and_computrabajo_as_the_fallback(
     assert [provider.provider_name for provider in providers] == [
         "linkedin_guest",
         "computrabajo",
+        "magneto",
+        "getonboard",
     ]
-    assert len(providers) == 2
+    assert len(providers) == 4
