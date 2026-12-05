@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import {
   JobsApiError,
@@ -12,6 +12,7 @@ import {
   uploadCv,
 } from '../lib/jobsApi';
 import {
+  JOB_DEFAULT_PER_PROVIDER_LIMIT,
   JOB_FRESHNESS_OPTIONS,
   type JobFreshnessId,
   type JobLanguageFilter,
@@ -189,6 +190,38 @@ function freshnessIdFor(seconds: number | null): JobFreshnessId {
   return covering.length > 0 ? covering[0].id : 'any';
 }
 
+/**
+ * How many postings each source contributes to the page.
+ *
+ * The control lives in the form and the request lives in the hook, and
+ * the two are siblings in the tree: the tab renders the form and calls
+ * the hook, so a prop would have to travel through the tab. The value
+ * therefore lives in this tiny store — the form writes it, the hook
+ * reads it when it builds the request.
+ */
+let perProviderLimit: number = JOB_DEFAULT_PER_PROVIDER_LIMIT;
+const perProviderLimitListeners = new Set<() => void>();
+
+/** Notifies the subscribers when the limit changes. */
+export function subscribePerProviderLimit(listener: () => void): () => void {
+  perProviderLimitListeners.add(listener);
+  return () => {
+    perProviderLimitListeners.delete(listener);
+  };
+}
+
+/** The limit the user chose. */
+export function getPerProviderLimit(): number {
+  return perProviderLimit;
+}
+
+/** Records the limit the user chose. */
+export function setPerProviderLimit(value: number): void {
+  if (value === perProviderLimit) return;
+  perProviderLimit = value;
+  perProviderLimitListeners.forEach((listener) => listener());
+}
+
 export function useJobSearch() {
   // === CV upload ===
 
@@ -218,6 +251,17 @@ export function useJobSearch() {
    * there is no CV, because the backend rejects `sort=match` without one.
    */
   const [sort, setSort] = useState<JobSortOrder>('match');
+  /**
+   * How many postings each source contributes to the page.
+   *
+   * It lives in a tiny shared store (see above): the control is in the
+   * form and the request is built here.
+   */
+  const perProviderLimit = useSyncExternalStore(
+    subscribePerProviderLimit,
+    getPerProviderLimit,
+    getPerProviderLimit,
+  );
 
   // === Results ===
 
@@ -295,10 +339,10 @@ export function useJobSearch() {
   /** Runs the search with the current filters. */
   const handleSearch = useCallback(async () => {
     const trimmedKeywords = keywords.trim();
-    if (!trimmedKeywords) {
+    if (!trimmedKeywords && !cvId) {
       setError({
         kind: 'invalid',
-        message: 'Escribí un cargo o rol para buscar (por ejemplo "desarrollador de software").',
+        message: 'Escribí un cargo o rol para buscar, o subí tu CV para buscar automáticamente.',
       });
       setStatus('error');
       return;
@@ -309,12 +353,14 @@ export function useJobSearch() {
     );
 
     const request: JobSearchRequest = {
-      keywords: trimmedKeywords,
       language,
       modality,
       sort: cvId && sort === 'match' ? 'match' : 'recent',
+      per_provider_limit: perProviderLimit,
+      page_size: 20,
     };
 
+    if (trimmedKeywords) request.keywords = trimmedKeywords;
     const trimmedLocation = location.trim();
     if (trimmedLocation) request.location = trimmedLocation;
     if (freshnessOption?.seconds) request.freshness_seconds = freshnessOption.seconds;
@@ -345,11 +391,14 @@ export function useJobSearch() {
         setCvLanguage(null);
       }
     }
-  }, [cvId, freshness, keywords, language, location, modality, sort]);
+  }, [cvId, freshness, keywords, language, location, modality, perProviderLimit, sort]);
 
   /**
-   * "Cargar más": asks the provider for the next page of the same query
-   * and appends it to the list.
+   * "Cargar más": asks the backend for the next page of the same query.
+   *
+   * The backend answers with the whole accumulated list of the query (it
+   * merges the pages of every source and removes the duplicates), so the
+   * list is replaced and never appended twice.
    *
    * Every page is a provider request, so only one may be in flight, and a
    * page that comes back empty ends the pagination. A provider that
@@ -359,20 +408,27 @@ export function useJobSearch() {
   const handleLoadMore = useCallback(async () => {
     if (loadingMore || !hasMore) return;
     const trimmedKeywords = keywords.trim();
-    if (!trimmedKeywords) return;
+    if (!trimmedKeywords && !cvId) return;
+
+    // How many postings the list holds now: the backend answers with the
+    // whole accumulated list, so a list that did not grow is a list that
+    // has no more pages.
+    const previousCount = postings.length;
 
     const freshnessOption = JOB_FRESHNESS_OPTIONS.find(
       (option) => option.id === freshness,
     );
 
     const request: JobSearchRequest = {
-      keywords: trimmedKeywords,
       language,
       modality,
       sort: cvId && sort === 'match' ? 'match' : 'recent',
       start: nextStart,
+      per_provider_limit: perProviderLimit,
+      page_size: 20,
     };
 
+    if (trimmedKeywords) request.keywords = trimmedKeywords;
     const trimmedLocation = location.trim();
     if (trimmedLocation) request.location = trimmedLocation;
     if (freshnessOption?.seconds) request.freshness_seconds = freshnessOption.seconds;
@@ -383,27 +439,14 @@ export function useJobSearch() {
 
     try {
       const response = await searchJobs(request);
-      // The merged list keeps the order the server gave each page: the
-      // new page goes after the current one, and a posting already in the
-      // list is never repeated.
-      setPostings((current) => {
-        const seen = new Set(current.map((posting) => posting.id));
-        const merged = [...current];
-        for (const posting of response.postings) {
-          if (!seen.has(posting.id)) {
-            seen.add(posting.id);
-            merged.push(posting);
-          }
-        }
-        return merged;
-      });
-      setNextStart((current) => current + response.postings.length);
-      setHasMore(response.postings.length > 0);
-      if (response.postings.length > 0) {
-        setMeta((current) =>
-          current ? { ...current, count: current.count + response.postings.length } : response.meta,
-        );
-      }
+      // The backend answers with the WHOLE accumulated list of the query:
+      // it merges the pages of every source and removes the duplicates
+      // itself. The list is therefore replaced, never appended twice.
+      setPostings(response.postings);
+      setMeta(response.meta);
+      setNextStart(response.postings.length);
+      // A page that brings nothing new ends the pagination.
+      setHasMore(response.postings.length > previousCount);
       lastFailedAction.current = null;
     } catch (err) {
       setLoadMoreError(describeError(err));
@@ -411,7 +454,20 @@ export function useJobSearch() {
     } finally {
       setLoadingMore(false);
     }
-  }, [cvId, freshness, hasMore, keywords, language, loadingMore, location, modality, nextStart, sort]);
+  }, [
+    cvId,
+    freshness,
+    hasMore,
+    keywords,
+    language,
+    loadingMore,
+    location,
+    modality,
+    nextStart,
+    perProviderLimit,
+    postings.length,
+    sort,
+  ]);
 
   /** Loads the full posting of the selected card. */
   const handleSelectJob = useCallback(async (jobId: string) => {
@@ -657,6 +713,7 @@ export function useJobSearch() {
     setLanguage('any');
     setModality('any');
     setSort('match');
+    setPerProviderLimit(JOB_DEFAULT_PER_PROVIDER_LIMIT);
     setStatus('idle');
     setError(null);
     setPostings([]);
@@ -722,6 +779,7 @@ export function useJobSearch() {
     setModality,
     sort,
     setSort,
+    perProviderLimit,
     // Results
     status,
     error,

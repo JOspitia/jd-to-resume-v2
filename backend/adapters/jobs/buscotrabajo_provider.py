@@ -328,6 +328,28 @@ class BuscoTrabajoJobProvider:
 
     provider_name = "buscotrabajo"
 
+    #: How long the page of this provider stays in the cache of the
+    #: service, in seconds. ``None`` means "the global TTL of the
+    #: service".
+    #:
+    #: Half an hour: the free sample of the API answers 429 after a
+    #: handful of requests, so a page that was already fetched must not
+    #: be fetched again.
+    cache_ttl_seconds: int | None = 1800
+
+    #: How many searches this provider may be asked for per hour.
+    #:
+    #: Ten: the free sample of the API is exhausted after a handful of
+    #: requests, and a search of the user must not spend it all.
+    max_searches_per_hour: int | None = 10
+
+    #: How many details of its postings this provider tolerates per
+    #: search.
+    #:
+    #: Zero: the listing of the API already carries the description of
+    #: every posting, so a detail would buy nothing.
+    detail_fetch_budget: int = 0
+
     def __init__(
         self,
         fetch: Callable[[str], str] | None = None,

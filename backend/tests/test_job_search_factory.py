@@ -12,6 +12,7 @@ import sys
 sys.path.insert(0, ".")
 
 from adapters.jobs.buscotrabajo_provider import BuscoTrabajoJobProvider
+from adapters.jobs.computrabajo_provider import ComputrabajoJobProvider
 from adapters.jobs.factory import build_job_search_providers
 from adapters.jobs.getonboard_provider import GetOnBoardJobProvider
 from adapters.jobs.linkedin_guest_provider import LinkedInGuestJobProvider
@@ -145,6 +146,35 @@ def test_unknown_provider_names_are_ignored(monkeypatch) -> None:
     providers = build_job_search_providers()
 
     assert [p.provider_name for p in providers] == ["linkedin_guest"]
+
+
+def test_the_serpapi_provider_declares_its_own_cache_and_budget() -> None:
+    """SerpApi spends one credit of the quota of the month per search:
+    its page stays cached half an hour and it is asked at most twenty
+    times per hour."""
+    assert SerpApiJobProvider.cache_ttl_seconds == 1800
+    assert SerpApiJobProvider.max_searches_per_hour == 20
+
+
+def test_the_buscotrabajo_provider_declares_its_own_cache_and_budget() -> None:
+    """The free sample of BuscoTrabajo answers 429 after a handful of
+    requests: its page stays cached half an hour and it is asked at most
+    ten times per hour."""
+    assert BuscoTrabajoJobProvider.cache_ttl_seconds == 1800
+    assert BuscoTrabajoJobProvider.max_searches_per_hour == 10
+
+
+def test_the_other_providers_have_no_budget_and_the_global_ttl() -> None:
+    """The boards with no quota are asked as often as the user asks, and
+    their page expires with the TTL of the service."""
+    for provider in (
+        LinkedInGuestJobProvider,
+        ComputrabajoJobProvider,
+        MagnetoJobProvider,
+        GetOnBoardJobProvider,
+    ):
+        assert provider.cache_ttl_seconds is None
+        assert provider.max_searches_per_hour is None
 
 
 def test_jobs_endpoints_are_registered_in_the_app() -> None:

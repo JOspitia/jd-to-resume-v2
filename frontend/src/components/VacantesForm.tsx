@@ -1,10 +1,17 @@
-import { Search, MapPin, Clock, Languages, Briefcase, ListOrdered, BookmarkPlus } from 'lucide-react';
+import { useSyncExternalStore } from 'react';
+import { Search, MapPin, Clock, Languages, Briefcase, ListOrdered, BookmarkPlus, Layers } from 'lucide-react';
 
 import { Button } from './ui/Button';
+import {
+  getPerProviderLimit,
+  setPerProviderLimit,
+  subscribePerProviderLimit,
+} from '../hooks/useJobSearch';
 import {
   JOB_FRESHNESS_OPTIONS,
   JOB_LANGUAGE_OPTIONS,
   JOB_MODALITY_OPTIONS,
+  JOB_PER_PROVIDER_LIMIT_OPTIONS,
   JOB_SORT_OPTIONS,
   type JobFreshnessId,
   type JobLanguageFilter,
@@ -23,6 +30,10 @@ import {
  * The ordering is the last control (spec S10): "mayor match primero"
  * needs the uploaded CV, so it stays disabled until the CV is loaded —
  * the backend answers 422 when `sort=match` arrives without a `cv_id`.
+ *
+ * The control of how many postings each source contributes is next to
+ * the filters: ten was too short and the good matches were cut off at
+ * the end of the list.
  *
  * Under the filters there is the control that saves the search
  * (spec S12): the user gives it a name and it is kept in the backend,
@@ -83,6 +94,15 @@ export function VacantesForm({
   savingSavedSearch,
   onSaveSearch,
 }: VacantesFormProps) {
+  // The number of postings per source lives in a shared store: the
+  // form owns the control and the hook owns the request (see
+  // `useJobSearch`).
+  const perProviderLimit = useSyncExternalStore(
+    subscribePerProviderLimit,
+    getPerProviderLimit,
+    getPerProviderLimit,
+  );
+
   return (
     <form
       className="space-y-4"
@@ -101,7 +121,11 @@ export function VacantesForm({
             type="text"
             value={keywords}
             onChange={(e) => onKeywordsChange(e.target.value)}
-            placeholder="e.g. desarrollador de software"
+            placeholder={
+              hasCv
+                ? 'Opcional: vacío = buscar según tu CV'
+                : 'e.g. desarrollador de software'
+            }
             className={inputClass}
           />
         </div>
@@ -121,7 +145,7 @@ export function VacantesForm({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="flex flex-col gap-1.5">
           <label htmlFor="jobs-freshness" className={labelClass}>
             <Clock className="w-3.5 h-3.5" /> Frescura
@@ -169,6 +193,25 @@ export function VacantesForm({
             className={selectClass}
           >
             {JOB_MODALITY_OPTIONS.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="jobs-per-provider-limit" className={labelClass}>
+            <Layers className="w-3.5 h-3.5" /> Vacantes por fuente
+          </label>
+          <select
+            id="jobs-per-provider-limit"
+            value={perProviderLimit}
+            onChange={(e) => setPerProviderLimit(Number(e.target.value))}
+            className={selectClass}
+            aria-label="Cuántas vacantes mostrar por fuente"
+          >
+            {JOB_PER_PROVIDER_LIMIT_OPTIONS.map((option) => (
               <option key={option.id} value={option.id}>
                 {option.label}
               </option>

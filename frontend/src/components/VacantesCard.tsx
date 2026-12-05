@@ -15,8 +15,12 @@ import {
  * (spec S3), the modality and the language of the offer (specs S5 and
  * S9) and the pre-score against the uploaded CV (spec S8).
  *
- * The pre-score is a deterministic keyword overlap, not a judgement: it
- * is shown as a hint, and the deep match is what explains the fit.
+ * The pre-score is an *estimate* of the fit, not a judgement: it
+ * measures the requirements of the posting (the technologies of its
+ * title, of its criteria and of its description) that the CV covers.
+ * The card says so, and it says when the estimate could only read the
+ * title: the accurate number is the deep match, the one the user gets
+ * when they open the posting.
  */
 
 export type VacantesCardProps = {
@@ -35,6 +39,17 @@ function scoreVariant(score: number): 'success' | 'warning' | 'outline' {
 
 export function VacantesCard({ posting, selected, onSelect }: VacantesCardProps) {
   const matched = posting.prescore?.matched_keywords ?? [];
+  const missing = posting.prescore?.missing_keywords ?? [];
+  // What the estimate could read: the description only comes with the
+  // listing of some sources (BuscoTrabajo and Get on Board publish it;
+  // LinkedIn and Computrabajo do not).
+  const hasDescription = Boolean(posting.description && posting.description.trim());
+  const hasCriteria = Object.keys(posting.criteria ?? {}).length > 0;
+  const estimateBasis = hasDescription
+    ? 'el título, los criterios y la descripción'
+    : hasCriteria
+      ? 'el título y los criterios'
+      : 'el título';
 
   return (
     <button
@@ -70,8 +85,9 @@ export function VacantesCard({ posting, selected, onSelect }: VacantesCardProps)
             variant={scoreVariant(posting.prescore.score)}
             size="sm"
             className="shrink-0 font-mono"
+            title="Estimación calculada con lo que la fuente publica en el listado"
           >
-            {posting.prescore.score}% match
+            ≈{posting.prescore.score}% estimado
           </Badge>
         )}
       </div>
@@ -98,6 +114,21 @@ export function VacantesCard({ posting, selected, onSelect }: VacantesCardProps)
         <p className="text-[11px] text-muted-foreground leading-snug">
           <span className="font-bold font-mono uppercase tracking-wide">Coincide con tu CV: </span>
           {matched.join(', ')}
+        </p>
+      )}
+
+      {missing.length > 0 && (
+        <p className="text-[11px] text-muted-foreground leading-snug">
+          <span className="font-bold font-mono uppercase tracking-wide">Te falta: </span>
+          {missing.join(', ')}
+        </p>
+      )}
+
+      {posting.prescore && (
+        <p className="text-[10px] text-muted-foreground italic leading-snug">
+          {hasDescription
+            ? `Estimación sobre ${estimateBasis}. El número exacto es el match con IA, que ves al abrir la vacante.`
+            : `Esta fuente no muestra la descripción: la estimación solo vio ${estimateBasis}, por eso el número puede quedar bajo. El número exacto es el match con IA, que ves al abrir la vacante.`}
         </p>
       )}
     </button>

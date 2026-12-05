@@ -700,3 +700,15 @@ def test_an_injected_fetch_does_not_open_a_session() -> None:
     provider = _provider(RecordingFetch(body=""))
 
     assert provider.session is None
+
+
+# ---------------------------------------------------------------------------
+# The budget of details.
+# ---------------------------------------------------------------------------
+
+
+def test_the_provider_declares_no_detail_budget() -> None:
+    """The guest endpoints throttle hard: after a thirty-posting search
+    the board answers 429 on the *third* detail call. A detail of a
+    whole list would cost the searches that come after it."""
+    assert LinkedInGuestJobProvider.detail_fetch_budget == 0

@@ -14,21 +14,48 @@ The composite
 The score follows the deterministic ATS matchers (``srbhr/Resume-Matcher``):
 a weighted composite of components, each of which measures one thing.
 
-    keyword_match   0.40   the keywords of the posting the CV names
-    skills_coverage 0.20   the technologies the posting asks for
-    title_match     0.15   the role (and the seniority) the CV shows
-    criteria_match  0.25   the criteria of the posting the CV satisfies
+    requirements_match 0.60   the requirements of the posting the CV covers
+    title_match        0.15   the role (and the seniority) the CV shows
+    criteria_match     0.25   the criteria of the posting the CV satisfies
+
+What the posting asks for
+-------------------------
+The component that carries the weight is the **requirements coverage**:
+the technologies and the concrete skills the posting asks for, taken from
+its title, from its criteria and from its description — the description
+when the provider carries it in the listing (BuscoTrabajo and Get on
+Board do) or when the service fetched it from the detail of the
+posting (Computrabajo, whose listing publishes none). LinkedIn
+publishes neither, and its detail is not worth the request it costs.
+
+The score of the component is the fraction of those requirements the CV
+covers. It measures what the posting *asks for*, not how long its title
+is: the generic words of a title ("remote", "work", "full", "senior",
+"desarrollo", "engineer", "software") are not requirements and never
+count.
+
+``matched_keywords`` and ``missing_keywords`` are the requirements the CV
+covers and the ones it lacks: the first is what the card shows as a
+coincidence, the second what it shows as the gap the user acts on. A
+posting that names no requirement shows neither.
 
 A component that *cannot be scored* contributes ``None`` and its weight is
 **redistributed** over the components that could be scored. It is never
-counted as a zero: a posting without criteria, a CV that names no role or
-a board that publishes no technologies would otherwise be punished for
+counted as a zero: a posting without criteria, a CV that names no role
+or a board that publishes no technologies would otherwise be punished for
 the silence of the source, not for a real mismatch.
 
-Function words and role words are excluded from the keyword set: every
-posting names a role, so "developer" or "ingeniero" says nothing about
-how well this CV fits. The role itself is compared in its own component,
-where "engineer" and "ingeniero" do count — as the same role.
+The requirements are the one exception, and the exception is the point:
+when the posting names no requirement we could read, their weight stays
+in the denominator as the question the estimate could not answer. A
+posting we could not check therefore never claims a perfect match, and a
+short generic title stops outranking a specific posting whose stack the
+CV covers.
+
+Function words and role words are not requirements either: every posting
+names a role, so "developer" or "ingeniero" says nothing about how well
+this CV fits. The role itself is compared in its own component, where
+"engineer" and "ingeniero" do count — as the same role.
 """
 
 from __future__ import annotations
@@ -40,15 +67,6 @@ from typing import Mapping
 
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9+#.\-]*")
 
-_FUNCTION_WORDS = frozenset({
-    # Spanish
-    "de", "del", "la", "las", "el", "los", "un", "una", "uno", "y", "o", "u",
-    "en", "con", "por", "para", "sin", "sobre", "entre", "como", "que",
-    # English
-    "the", "of", "and", "or", "in", "on", "at", "to", "for", "with", "a", "an",
-    "from", "by", "as", "is", "are",
-})
-
 _ROLE_WORDS = frozenset({
     "developer", "developers", "engineer", "engineers", "analyst", "analysts",
     "programmer", "specialist", "manager", "architect", "designer",
@@ -59,16 +77,14 @@ _ROLE_WORDS = frozenset({
     "operario", "ejecutivo", "ejecutiva", "lider", "líder",
 })
 
-_MIN_TOKEN_LENGTH = 3
-
 # ---------------------------------------------------------------------------
 # The composite.
 # ---------------------------------------------------------------------------
 
-#: The weight of the keyword component (the title keywords the CV names).
-WEIGHT_KEYWORD_MATCH = 0.40
-#: The weight of the skills component (the technologies the posting wants).
-WEIGHT_SKILLS_COVERAGE = 0.20
+#: The weight of the requirements component (the asks of the posting the
+#: CV covers). It carries the weight the keyword and the skills
+#: components used to carry together.
+WEIGHT_REQUIREMENTS_MATCH = 0.60
 #: The weight of the title component (the role and seniority of the CV).
 WEIGHT_TITLE_MATCH = 0.15
 #: The weight of the criteria component (the posting's criteria the CV
@@ -77,8 +93,7 @@ WEIGHT_CRITERIA_MATCH = 0.25
 
 #: The components of the composite, in the order they are reported.
 COMPONENT_WEIGHTS: tuple[tuple[str, float], ...] = (
-    ("keyword_match", WEIGHT_KEYWORD_MATCH),
-    ("skills_coverage", WEIGHT_SKILLS_COVERAGE),
+    ("requirements_match", WEIGHT_REQUIREMENTS_MATCH),
     ("title_match", WEIGHT_TITLE_MATCH),
     ("criteria_match", WEIGHT_CRITERIA_MATCH),
 )
@@ -94,11 +109,15 @@ COMPONENT_WEIGHTS: tuple[tuple[str, float], ...] = (
 #: score stays ``None`` instead of dragging the score down.
 _SKILL_PHRASES: tuple[str, ...] = (
     # Languages
+    # "less" (the CSS preprocessor) is not in the list: in a job posting
+    # "less than three years of experience" is far more common than the
+    # preprocessor, and a false requirement shows up as a gap the user
+    # did not ask for.
     "python", "java", "javascript", "typescript", "php", "ruby", "rust",
     "kotlin", "swift", "scala", "perl", "dart", "bash", "shell", "sql",
-    "html", "css", "sass", "less", "c++", "c#", "objective-c", "cobol",
+    "html", "css", "sass", "c++", "c#", "objective-c", "cobol",
     "abap", "matlab", "solidity", "groovy", "elixir", "haskell", "clojure",
-    "lua", "pascal", "visual basic",
+    "lua", "pascal", "visual basic", "golang",
     # Frameworks and libraries
     "django", "flask", "fastapi", "rails", "laravel", "symfony", "spring",
     "spring boot", "react", "reactjs", "angular", "vue", "vuejs", "svelte",
@@ -108,6 +127,8 @@ _SKILL_PHRASES: tuple[str, ...] = (
     "pandas", "numpy", "scipy", "matplotlib", "seaborn", "tensorflow",
     "pytorch", "keras", "scikit-learn", "spark", "flink", "hadoop", "hive",
     "airflow", "dbt", "lodash", "axios", "openapi", "microservices",
+    "node.js", "nodejs", "node", "vue.js", "angular.js", "next.js",
+    "socket.io", "prisma", "dotnet", "asp.net", ".net",
     # Data
     "postgres", "postgresql", "mysql", "mariadb", "mssql", "sqlserver",
     "oracle", "mongodb", "redis", "memcached", "elasticsearch", "elastic",
@@ -115,17 +136,34 @@ _SKILL_PHRASES: tuple[str, ...] = (
     "clickhouse", "kafka", "rabbitmq", "salesforce", "tableau", "power bi",
     "powerbi", "excel", "looker", "databricks", "powerquery",
     # Infrastructure and cloud
-    "aws", "azure", "gcp", "docker", "kubernetes", "terraform", "ansible",
-    "jenkins", "gitlab", "github", "bitbucket", "git", "nginx", "apache",
-    "linux", "unix", "windows", "serverless", "lambda", "cloudformation",
-    "splunk", "datadog", "grafana", "prometheus", "sentry", "newrelic",
-    "devops", "ci/cd", "unit testing", "agile", "scrum", "kanban",
-    "waterfall", "tdd", "mvc", "ddd", "jira", "confluence", "sonarqube",
+    "aws", "azure", "gcp", "docker", "kubernetes", "k8s", "terraform",
+    "ansible", "jenkins", "gitlab", "github", "bitbucket", "git", "nginx",
+    "apache", "linux", "unix", "windows", "serverless", "lambda",
+    "cloudformation", "splunk", "datadog", "grafana", "prometheus", "sentry",
+    "newrelic", "devops", "ci/cd", "unit testing", "agile", "scrum",
+    "kanban", "waterfall", "tdd", "mvc", "ddd", "jira", "confluence",
+    "sonarqube",
     # Domain
     "machine learning", "deep learning", "data science", "nlp",
     "computer vision", "etl", "business intelligence", "blockchain",
     "seo", "google analytics", "hubspot", "sap", "powerpoint", "wordpress",
 )
+
+#: The canonical name of the technologies the taxonomy lists twice.
+#:
+#: A posting that asks for "NodeJS" and a CV that says "Node.js" ask for
+#: the same thing: without the alias they would look like a requirement
+#: the CV does not cover.
+_SKILL_ALIASES: dict[str, str] = {
+    "node": "node.js",
+    "nodejs": "node.js",
+    "reactjs": "react",
+    "vuejs": "vue",
+    "postgresql": "postgres",
+    "sqlserver": "mssql",
+    "tailwindcss": "tailwind",
+    "powerbi": "power bi",
+}
 
 
 def _compile_skill_pattern() -> re.Pattern[str]:
@@ -153,14 +191,19 @@ _ROLE_FAMILIES: dict[str, str] = {
     "developer": "dev", "developers": "dev", "desarrollador": "dev",
     "desarrolladora": "dev", "programador": "dev", "programadora": "dev",
     "ingeniero": "dev", "ingeniera": "dev", "engineer": "dev",
-    "engineers": "dev", "software": "dev",
+    "engineers": "dev", "software": "dev", "backend": "dev",
+    "frontend": "dev", "fullstack": "dev", "web": "dev", "mobile": "dev",
+    "movil": "dev", "sistemas": "dev", "systems": "dev",
+    "computacion": "dev", "informatica": "dev", "arquitecto": "dev",
+    "architect": "dev", "tech": "dev",
     "analyst": "analyst", "analysts": "analyst", "analista": "analyst",
     "analistas": "analyst", "scientist": "data", "cientifico": "data",
-    "cientifica": "data",
+    "cientifica": "data", "data": "data", "bi": "data",
     "designer": "design", "designers": "design", "disenador": "design",
-    "disenadora": "design",
+    "disenadora": "design", "ux": "design", "ui": "design",
     "tester": "qa", "testers": "qa", "qa": "qa",
-    "devops": "devops", "sre": "devops",
+    "devops": "devops", "sre": "devops", "cloud": "devops",
+    "infraestructura": "devops", "infrastructure": "devops",
     "sales": "sales", "comercial": "sales", "vendedor": "sales",
     "vendedora": "sales",
     "marketing": "marketing", "mercadeo": "marketing",
@@ -170,7 +213,10 @@ _ROLE_FAMILIES: dict[str, str] = {
     "teacher": "education", "profesor": "education", "docente": "education",
     "nurse": "health", "enfermer": "health", "enfermera": "health",
     "chef": "gastronomy", "cocinero": "gastronomy", "cocinera": "gastronomy",
-    "manager": "management", "gerente": "management",
+    "manager": "management", "gerente": "management", "lider": "management",
+    "leader": "management", "jefe": "management", "director": "management",
+    "coordinador": "management", "coordinadora": "management",
+    "soporte": "support", "support": "support",
 }
 
 #: The levels of seniority, and the words that name them.
@@ -207,8 +253,12 @@ class PrescoreComponent:
     posting names no technology, the CV shows no role, the board
     published no criteria. Such a component is **not** a zero.
 
-    ``weight`` is the effective weight, after the redistribution: the
-    weights of the scored components always add up to 1.0.
+    ``weight`` is the effective weight: the weights of the components
+    add up to 1.0. The weight of a component that could not be scored
+    is redistributed over the ones that could — except for the
+    requirements: when the posting named no requirement we could read,
+    their weight stays in the denominator as the question the estimate
+    could not answer.
     """
 
     name: str
@@ -220,8 +270,9 @@ class PrescoreComponent:
 class Prescore:
     """Pre-score of one posting against one CV.
 
-    ``matched_keywords`` and ``missing_keywords`` exist so the UI can
-    show why a posting ranked where it did.
+    ``matched_keywords`` and ``missing_keywords`` are the requirements
+    the CV covers and the requirements it lacks: they exist so the UI
+    can show why a posting ranked where it did.
     """
 
     score: int
@@ -240,22 +291,6 @@ def _tokens(text: str) -> list[str]:
     return _TOKEN_RE.findall(_strip_accents(text or "").lower())
 
 
-def _keywords(text: str) -> list[str]:
-    """Return the meaningful tokens of ``text``, in order, without repeats."""
-    keywords: list[str] = []
-    seen: set[str] = set()
-    for token in _tokens(text):
-        if len(token) < _MIN_TOKEN_LENGTH:
-            continue
-        if token in _FUNCTION_WORDS or token in _ROLE_WORDS:
-            continue
-        if token in seen:
-            continue
-        seen.add(token)
-        keywords.append(token)
-    return keywords
-
-
 def _skills(text: str) -> list[str]:
     """Return the skills ``text`` names, in order, without repeats."""
     normalized = _strip_accents(text or "").lower()
@@ -263,11 +298,37 @@ def _skills(text: str) -> list[str]:
     seen: set[str] = set()
     for match in _SKILL_PATTERN.finditer(normalized):
         skill = " ".join(match.group(0).split())
+        skill = _SKILL_ALIASES.get(skill, skill)
         if skill in seen:
             continue
         seen.add(skill)
         skills.append(skill)
     return skills
+
+
+def _requirements(
+    title: str,
+    criteria: Mapping[str, str] | None,
+    description: str | None,
+) -> list[str]:
+    """Return the requirements a posting asks for, in order, no repeats.
+
+    The requirements are the technologies and the concrete skills of the
+    title, of the criteria and of the description. The description
+    counts when there is one: the one the provider carried in the
+    listing, or the one the service fetched from the detail of the
+    posting. The detail of a posting is the scarce resource of a
+    provider, so it is never fetched for the whole list.
+    """
+    requirements = list(_skills(title or ""))
+    for value in (criteria or {}).values():
+        for skill in _skills(value or ""):
+            if skill not in requirements:
+                requirements.append(skill)
+    for skill in _skills(description or ""):
+        if skill not in requirements:
+            requirements.append(skill)
+    return requirements
 
 
 def _role_markers(text: str) -> set[tuple[str, str]]:
@@ -340,11 +401,138 @@ def _fact_covered(
     return (kind, value) in cv_markers
 
 
+def _composite(values: Mapping[str, float | None]) -> tuple[int, tuple[PrescoreComponent, ...]]:
+    """Return the score and the components of the weighted composite.
+
+    The weight of a component that could not be scored is redistributed
+    over the ones that could: a missing component is not a zero. The
+    requirements are the exception: when the posting named none we
+    could read, their weight stays in the denominator, so the estimate
+    says what it could check and never claims a perfect match it was
+    never checked for.
+    """
+    scored = {name: value for name, value in values.items() if value is not None}
+    if not scored:
+        components = tuple(
+            PrescoreComponent(name=name, weight=0.0, value=None)
+            for name, _weight in COMPONENT_WEIGHTS
+        )
+        return 0, components
+
+    denominator = sum(weight for name, weight in COMPONENT_WEIGHTS if name in scored)
+    unanswered = "requirements_match" if "requirements_match" not in scored else None
+    if unanswered is not None:
+        denominator += WEIGHT_REQUIREMENTS_MATCH
+
+    components = tuple(
+        PrescoreComponent(
+            name=name,
+            weight=(
+                (weight / denominator)
+                if (name in scored or name == unanswered)
+                else 0.0
+            ),
+            value=values[name],
+        )
+        for name, weight in COMPONENT_WEIGHTS
+    )
+    weighted = sum(
+        weight * values[name] for name, weight in COMPONENT_WEIGHTS if name in scored
+    )
+    return round(100 * weighted / denominator), components
+
+
+_QUERY_STOPWORDS = frozenset({
+    "de", "del", "la", "las", "el", "los", "un", "una", "y", "o", "en",
+    "con", "por", "para", "sin", "sobre", "the", "of", "and", "or", "in",
+    "on", "at", "to", "for", "with", "a", "an",
+})
+
+_FAMILY_SEARCH_LABEL: dict[str, str] = {
+    "dev": "desarrollador software",
+    "analyst": "analista",
+    "data": "data analyst",
+    "design": "diseñador ux ui",
+    "qa": "qa tester",
+    "devops": "devops cloud",
+    "sales": "comercial ventas",
+    "marketing": "marketing",
+    "hr": "reclutador",
+    "accounting": "contador",
+    "education": "docente",
+    "health": "enfermero",
+    "gastronomy": "chef",
+    "management": "gerente lider",
+    "support": "soporte tecnico",
+}
+
+
+def extract_search_keywords_from_cv(cv_text: str) -> str:
+    """Derive a concise job-search query from ``cv_text``.
+
+    Uses the primary role family found in the CV header/text plus up to
+    two top skills so job boards return broad, high-recall results.
+    """
+    text = (cv_text or "").strip()
+    if not text:
+        return ""
+
+    # Scan header lines first for the candidate's primary role.
+    header = "\n".join(line.strip() for line in text.splitlines()[:20] if line.strip())
+    header_markers = _role_markers(header)
+    all_markers = header_markers or _role_markers(text)
+
+    role_families = [value for kind, value in all_markers if kind == "role"]
+    skills = _skills(text)
+
+    parts: list[str] = []
+    if role_families:
+        # Pick the first recognized role family (preferring 'dev' if present).
+        chosen = "dev" if "dev" in role_families else role_families[0]
+        parts.append(_FAMILY_SEARCH_LABEL.get(chosen, chosen))
+
+    for skill in skills[:2]:
+        if skill not in " ".join(parts).lower():
+            parts.append(skill)
+
+    if parts:
+        return " ".join(parts)
+
+    meaningful = [
+        tok for tok in _tokens(header or text)
+        if len(tok) >= 3 and tok not in _QUERY_STOPWORDS
+    ]
+    return " ".join(meaningful[:3])
+
+
+def _query_overlap_ratio(title: str, query_keywords: str) -> float:
+    """Fraction of meaningful query tokens present in ``title`` (0.0..1.0)."""
+    q_tokens = [
+        tok for tok in _tokens(query_keywords)
+        if len(tok) >= 2 and tok not in _QUERY_STOPWORDS
+    ]
+    if not q_tokens:
+        return 0.0
+    t_tokens = set(_tokens(title))
+    t_families = {
+        _ROLE_FAMILIES[tok] for tok in t_tokens if tok in _ROLE_FAMILIES
+    }
+    hits = 0
+    for tok in q_tokens:
+        if tok in t_tokens:
+            hits += 1
+        elif tok in _ROLE_FAMILIES and _ROLE_FAMILIES[tok] in t_families:
+            hits += 1
+    return hits / len(q_tokens)
+
+
 def prescore_title(
     title: str,
     cv_text: str,
     *,
     criteria: Mapping[str, str] | None = None,
+    description: str | None = None,
+    query_keywords: str | None = None,
 ) -> Prescore:
     """Score how well a posting fits a CV (0-100).
 
@@ -352,38 +540,38 @@ def prescore_title(
     posting (the seniority, the language it asks for, ...). They feed
     the criteria component; without them that component is ``None`` and
     its weight is redistributed over the others.
-    """
-    title_keywords = _keywords(title or "")
-    cv_tokens = set(_tokens(cv_text or ""))
-    cv_keywords = set(_keywords(cv_text or ""))
-    cv_skills = set(_skills(cv_text or ""))
-    cv_markers = _role_markers(cv_text or "")
 
-    matched = tuple(keyword for keyword in title_keywords if keyword in cv_keywords)
-    missing = tuple(keyword for keyword in title_keywords if keyword not in cv_keywords)
+    ``description`` is the description of the posting: the one the
+    provider carried in the listing, or the one the service fetched
+    from the detail of the posting. It is read only when it is there:
+    the detail of a posting is the scarce resource of a provider and it
+    is never fetched for the whole list.
+
+    ``query_keywords`` is optional: when provided and the posting has no
+    detectable requirements (typically because the board did not publish
+    a description in the listing), the title/role and query relevance
+    prevent valid matches from being crushed to 0%–20%, while keeping
+    verified requirement matches higher.
+    """
+    requirements = _requirements(title, criteria, description)
+    cv_tokens = set(_tokens(cv_text or ""))
+    cv_skills = set(_skills(cv_text or ""))
+
+    matched = tuple(requirement for requirement in requirements if requirement in cv_skills)
+    missing = tuple(requirement for requirement in requirements if requirement not in cv_skills)
 
     values: dict[str, float | None] = {}
 
-    # keyword_match: the keywords of the posting the CV already names.
-    values["keyword_match"] = (
-        len(matched) / len(title_keywords) if title_keywords else None
-    )
-
-    # skills_coverage: the technologies the posting asks for, in the
-    # title and in the criteria, that the CV covers.
-    posting_skills = _skills(title or "")
-    for value in (criteria or {}).values():
-        for skill in _skills(value or ""):
-            if skill not in posting_skills:
-                posting_skills.append(skill)
-    values["skills_coverage"] = (
-        sum(1 for skill in posting_skills if skill in cv_skills) / len(posting_skills)
-        if posting_skills
-        else None
+    # requirements_match: the asks of the posting the CV covers. A
+    # posting that names no requirement leaves the component unscored:
+    # there is nothing to cover, and nothing that says it is a fit.
+    values["requirements_match"] = (
+        len(matched) / len(requirements) if requirements else None
     )
 
     # title_match: the role and the seniority of the posting the CV shows.
     markers = _role_markers(title or "")
+    cv_markers = _role_markers(cv_text or "")
     values["title_match"] = (
         sum(1 for marker in markers if marker in cv_markers) / len(markers)
         if markers and cv_markers
@@ -398,36 +586,24 @@ def prescore_title(
         else None
     )
 
-    scored = {name: value for name, value in values.items() if value is not None}
-    if not scored:
-        components = tuple(
-            PrescoreComponent(name=name, weight=0.0, value=None)
-            for name, _weight in COMPONENT_WEIGHTS
-        )
-        return Prescore(
-            score=0,
-            matched_keywords=matched,
-            missing_keywords=missing,
-            components=components,
-        )
+    score, components = _composite(values)
+    if (
+        query_keywords
+        and values["requirements_match"] is None
+        and not (description or "").strip()
+        and cv_text.strip()
+    ):
+        # The board did not publish a description or tech stack in the
+        # title. Combine title_match, criteria_match, and query overlap
+        # into a fair title-only estimate (capped at 70 so verified
+        # description matches still rank higher).
+        title_signal = values["title_match"] if values["title_match"] is not None else 0.0
+        query_signal = _query_overlap_ratio(title or "", query_keywords)
+        criteria_signal = values["criteria_match"] if values["criteria_match"] is not None else title_signal
+        combined = 0.50 * title_signal + 0.35 * query_signal + 0.15 * criteria_signal
+        if combined > 0.0:
+            score = max(score, min(70, round(70 * combined)))
 
-    # The weight of the components that could not be scored is spread
-    # over the ones that could: a missing component is not a zero.
-    total_weight = sum(
-        weight for name, weight in COMPONENT_WEIGHTS if name in scored
-    )
-    components = tuple(
-        PrescoreComponent(
-            name=name,
-            weight=(weight / total_weight) if name in scored else 0.0,
-            value=values[name],
-        )
-        for name, weight in COMPONENT_WEIGHTS
-    )
-    weighted = sum(
-        weight * values[name] for name, weight in COMPONENT_WEIGHTS if name in scored
-    )
-    score = round(100 * weighted / total_weight)
     return Prescore(
         score=score,
         matched_keywords=matched,
@@ -439,10 +615,10 @@ def prescore_title(
 __all__ = [
     "COMPONENT_WEIGHTS",
     "WEIGHT_CRITERIA_MATCH",
-    "WEIGHT_KEYWORD_MATCH",
-    "WEIGHT_SKILLS_COVERAGE",
+    "WEIGHT_REQUIREMENTS_MATCH",
     "WEIGHT_TITLE_MATCH",
     "Prescore",
     "PrescoreComponent",
+    "extract_search_keywords_from_cv",
     "prescore_title",
 ]

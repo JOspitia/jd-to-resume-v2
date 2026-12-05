@@ -94,7 +94,7 @@ DEFAULT_BUDGET_SECONDS = 20.0
 DEFAULT_RETRY_DELAYS: tuple[float, ...] = (2.0,)
 
 #: Hard cap on the postings one search returns.
-DEFAULT_MAX_RESULTS = 30
+DEFAULT_MAX_RESULTS = 60
 
 # -- The feed ---------------------------------------------------------------
 
@@ -280,6 +280,22 @@ class GetOnBoardJobProvider:
     """Searches the offers published in the feed of Get on Board."""
 
     provider_name = "getonboard"
+
+    #: How long the page of this provider stays in the cache of the
+    #: service, in seconds. ``None`` means "the global TTL of the
+    #: service".
+    cache_ttl_seconds: int | None = None
+
+    #: How many searches this provider may be asked for per hour.
+    #: ``None`` means "no limit": the feed throttles itself.
+    max_searches_per_hour: int | None = None
+
+    #: How many details of its postings this provider tolerates per
+    #: search.
+    #:
+    #: Zero: the listing of the feed already carries the description
+    #: of every posting, so a detail would buy nothing.
+    detail_fetch_budget: int = 0
 
     def __init__(
         self,

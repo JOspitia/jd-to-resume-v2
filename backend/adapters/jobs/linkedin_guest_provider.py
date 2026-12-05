@@ -299,6 +299,25 @@ class LinkedInGuestJobProvider:
 
     provider_name = "linkedin_guest"
 
+    #: How long the page of this provider stays in the cache of the
+    #: service, in seconds. ``None`` means "the global TTL of the
+    #: service".
+    cache_ttl_seconds: int | None = None
+
+    #: How many searches this provider may be asked for per hour.
+    #: ``None`` means "no limit": the board throttles itself.
+    max_searches_per_hour: int | None = None
+
+    #: How many details of its postings this provider tolerates per
+    #: search.
+    #:
+    #: Zero: the guest endpoints throttle hard. After a thirty-posting
+    #: search the board answers 429 on the *third* detail call, so a
+    #: detail of a whole list would cost the searches that come after
+    #: it. The description is therefore not read here: the score of a
+    #: LinkedIn posting is measured from its title and its criteria.
+    detail_fetch_budget: int = 0
+
     def __init__(
         self,
         fetch: Callable[[str], str] | None = None,

@@ -1,6 +1,8 @@
 # Environments
 .env
 assets/
+# The skill libraries ship their own assets/ folders; keep them.
+!/.atl/skills/**/assets/
 **/venv/
 **/__pycache__/
 node_modules/
@@ -9,6 +11,9 @@ dist-ssr/
 build/
 *.local
 *.atl
+# The .atl/ directory holds the skill library: keep it, its own .gitignore
+# decides what inside is local.
+!/.atl/
 
 # IDEs and OS
 .vscode/
@@ -51,3 +56,5 @@ rendercv_output/
 # extension with the patterns above.
 /!frontend/public/**
 
+# Local AI runtime state: .atl/ keeps its own rules in .atl/.gitignore, so
+# the skill library and the registry stay tracked while the rest is local.

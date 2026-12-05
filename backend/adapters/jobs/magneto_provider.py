@@ -110,10 +110,10 @@ DEFAULT_RETRY_DELAYS: tuple[float, ...] = (2.0,)
 DEFAULT_PAGE_SIZE = 20
 
 #: How many pages a single search walks through.
-DEFAULT_MAX_PAGES = 3
+DEFAULT_MAX_PAGES = 4
 
 #: Hard cap on the postings one search returns.
-DEFAULT_MAX_RESULTS = 30
+DEFAULT_MAX_RESULTS = 60
 
 # -- The listing page ------------------------------------------------------
 
@@ -247,6 +247,24 @@ class MagnetoJobProvider:
     """Searches the postings published by Magneto365 Colombia."""
 
     provider_name = "magneto"
+
+    #: How long the page of this provider stays in the cache of the
+    #: service, in seconds. ``None`` means "the global TTL of the
+    #: service".
+    cache_ttl_seconds: int | None = None
+
+    #: How many searches this provider may be asked for per hour.
+    #: ``None`` means "no limit": the board throttles itself.
+    max_searches_per_hour: int | None = None
+
+    #: How many details of its postings this provider tolerates per
+    #: search.
+    #:
+    #: Zero: the detail page of the board is rendered in the browser
+    #: and the server sends nothing beyond the description of the
+    #: metadata. A request would buy almost nothing, so it is not
+    #: worth the rate limit it costs.
+    detail_fetch_budget: int = 0
 
     def __init__(
         self,

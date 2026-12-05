@@ -1,0 +1,3 @@
+# Local AI runtime state inside .atl/: only the registry cache is local.
+# The skill library and the registry index are tracked with the repository.
+.skill-registry.cache.json

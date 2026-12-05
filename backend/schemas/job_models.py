@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 LanguageFilter = Literal["any", "es", "en"]
 ModalityFilter = Literal["any", "remote", "onsite", "hybrid"]
@@ -22,7 +22,10 @@ SortOrder = Literal["recent", "match"]
 class JobSearchRequest(BaseModel):
     """Body of ``POST /api/jobs/search``."""
 
-    keywords: str = Field(description="Role or skills to search for")
+    keywords: Optional[str] = Field(
+        default=None,
+        description="Role or skills to search for; optional when cv_id is provided",
+    )
     location: Optional[str] = Field(default=None, description="City, region or country")
     freshness_seconds: Optional[int] = Field(
         default=None, gt=0, description="Only postings published within this window"
@@ -34,14 +37,29 @@ class JobSearchRequest(BaseModel):
         default=None, description="CV to score the postings against (from POST /api/jobs/cv)"
     )
     sort: SortOrder = Field(default="recent", description="Ordering of the result list")
+    per_provider_limit: Optional[int] = Field(
+        default=None,
+        gt=0,
+        le=100,
+        description=(
+            "How many postings each source contributes to the page "
+            "(the default of the service is 25)"
+        ),
+    )
+    page_size: Optional[int] = Field(
+        default=None,
+        gt=0,
+        le=100,
+        description="Maximum number of postings returned per display page (sliced from cache)",
+    )
 
-    @field_validator("keywords")
-    @classmethod
-    def _reject_blank(cls, value: str) -> str:
-        stripped = value.strip()
-        if not stripped:
-            raise ValueError("keywords must not be blank")
-        return stripped
+    @model_validator(mode="after")
+    def _require_keywords_or_cv(self) -> "JobSearchRequest":
+        stripped = (self.keywords or "").strip()
+        self.keywords = stripped or None
+        if not self.keywords and not self.cv_id:
+            raise ValueError("keywords must not be blank unless cv_id is provided")
+        return self
 
 
 class JobPrescoreOut(BaseModel):
@@ -71,15 +89,50 @@ class JobPostingOut(BaseModel):
     prescore: Optional[JobPrescoreOut] = Field(
         default=None, description="Pre-score against the uploaded CV; null without one"
     )
+    scored_with_description: bool = Field(
+        default=False,
+        description=(
+            "Whether the pre-score was measured with the description of the "
+            "posting. When it is false the estimate only saw the title and the "
+            "criteria, so it can be lower than the real fit."
+        ),
+    )
+
+
+class JobSourceCount(BaseModel):
+    """How many postings one source contributed to the answer."""
+
+    source: str
+    count: int
+
+
+class JobSourceFailure(BaseModel):
+    """Why one source did not answer the search.
+
+    The reason is the one the source gave (a throttle, a broken
+    request), so the UI can say what happened instead of pretending
+    the source had nothing to offer.
+    """
+
+    source: str
+    reason: str
 
 
 class JobSearchMeta(BaseModel):
-    """How the result was obtained, so the UI can be honest about it."""
+    """How the result was obtained, so the UI can be honest about it.
+
+    ``source`` names the first source that answered; ``sources`` names
+    every source that answered and how many postings each of them
+    contributed, and ``failures`` names the sources that did not answer
+    and why.
+    """
 
     source: str
     cached: bool
     stale: bool
     count: int
+    sources: list[JobSourceCount] = Field(default_factory=list)
+    failures: list[JobSourceFailure] = Field(default_factory=list)
 
 
 class JobSearchResponse(BaseModel):
@@ -216,6 +269,8 @@ __all__ = [
     "JobSearchMeta",
     "JobSearchRequest",
     "JobSearchResponse",
+    "JobSourceCount",
+    "JobSourceFailure",
     "LanguageFilter",
     "ModalityFilter",
     "NewPostingOut",

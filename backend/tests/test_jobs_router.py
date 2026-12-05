@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import sys
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -34,6 +35,9 @@ from routes.jobs_router import build_jobs_router
 POSTED_AT = datetime(2026, 12, 4, 11, 0, 0)
 POLL_NOW = datetime(2026, 12, 4, 12, 0, 0)
 POLL_INTERVAL_SECONDS = 3600
+
+#: The sources of the frontend that speak this contract.
+FRONTEND_SRC = Path(__file__).resolve().parents[2] / "frontend" / "src"
 
 
 def _posting(job_id: str = "1", **overrides) -> JobPosting:
@@ -181,8 +185,42 @@ def test_search_returns_postings_and_meta() -> None:
 
     assert response.status_code == 200
     body = response.json()
-    assert body["meta"] == {"source": "linkedin_guest", "cached": False, "stale": False, "count": 2}
+    # The two new fields of the meta are additive: they are there even
+    # when the service does not report any source or failure.
+    assert body["meta"] == {
+        "source": "linkedin_guest",
+        "cached": False,
+        "stale": False,
+        "count": 2,
+        "sources": [],
+        "failures": [],
+    }
     assert [p["id"] for p in body["postings"]] == ["1", "2"]
+
+
+def test_the_meta_reports_every_source_and_every_failure() -> None:
+    """The UI must be able to say what every source answered and why a
+    source did not answer."""
+    service = StubService(
+        result=JobSearchResult(
+            postings=[_posting("1")],
+            source="linkedin_guest",
+            cached=False,
+            stale=False,
+            sources=(("linkedin_guest", 1), ("computrabajo", 2)),
+            failures=(("magneto", "Magneto request failed: sin red"),),
+        )
+    )
+
+    body = _client(service).post("/api/jobs/search", json={"keywords": "dev"}).json()
+
+    assert body["meta"]["sources"] == [
+        {"source": "linkedin_guest", "count": 1},
+        {"source": "computrabajo", "count": 2},
+    ]
+    assert body["meta"]["failures"] == [
+        {"source": "magneto", "reason": "Magneto request failed: sin red"},
+    ]
 
 
 def test_search_posting_exposes_derived_modality_and_language() -> None:
@@ -248,6 +286,49 @@ def test_search_defaults_are_forwarded() -> None:
             "modality": "any",
         }
     ]
+
+
+def test_search_forwards_the_per_provider_limit_to_the_service() -> None:
+    """The user chooses how many postings per source the list shows."""
+    service = StubService()
+
+    _client(service).post(
+        "/api/jobs/search", json={"keywords": "dev", "per_provider_limit": 50}
+    )
+
+    assert service.search_calls[0]["per_provider_limit"] == 50
+
+
+def test_search_does_not_forward_a_per_provider_limit_the_request_did_not_ask_for() -> None:
+    """The defaults of the service are the defaults of the router: an
+    unchanged request keeps the very same call it made before."""
+    service = StubService()
+
+    _client(service).post("/api/jobs/search", json={"keywords": "dev"})
+
+    assert "per_provider_limit" not in service.search_calls[0]
+
+
+@pytest.mark.parametrize("limit", [0, -1, 101])
+def test_search_rejects_an_invalid_per_provider_limit(limit: int) -> None:
+    response = _client(StubService()).post(
+        "/api/jobs/search", json={"keywords": "dev", "per_provider_limit": limit}
+    )
+
+    assert response.status_code == 422
+
+
+def test_the_frontend_client_sends_the_per_provider_limit() -> None:
+    """The control of the form must reach the request.
+
+    The field is mandatory in the request type, so the compiler refuses
+    a request built without it; the hook is what fills it.
+    """
+    types = (FRONTEND_SRC / "types" / "jobs.ts").read_text(encoding="utf-8")
+    hook = (FRONTEND_SRC / "hooks" / "useJobSearch.ts").read_text(encoding="utf-8")
+
+    assert "per_provider_limit: number;" in types
+    assert "per_provider_limit:" in hook
 
 
 @pytest.mark.parametrize("keywords", ["", "   ", "\t\n"])
